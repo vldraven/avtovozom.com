@@ -61,7 +61,8 @@ export default function HeaderMessagesLink({ token, variant = "header" }) {
 
   const active = router.pathname === "/messages";
   const { reviewMode } = useSiteMode();
-  if (reviewMode) return null;
+  // В обзорном режиме прячем только гостевой вход в чаты; админу пункт нужен.
+  if (reviewMode && !token) return null;
 
   if (variant === "dock") {
     return (
