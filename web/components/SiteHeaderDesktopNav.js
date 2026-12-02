@@ -38,8 +38,8 @@ export default function SiteHeaderDesktopNav({ active, token, me }) {
         </nav>
         <div className="home-d-header__actions">
           <SiteHeaderPhoneLink />
-          {reviewMode ? null : <HeaderMessagesLink token={token} />}
-          {reviewMode ? null : <HeaderFavoritesLink token={token} />}
+          {reviewMode && !token ? null : <HeaderMessagesLink token={token} />}
+          {reviewMode && !token ? null : <HeaderFavoritesLink token={token} />}
           {!token ? (
             reviewMode ? null : (
               <>
