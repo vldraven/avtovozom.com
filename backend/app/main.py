@@ -6967,7 +6967,6 @@ def delete_chat(
 def public_guest_chat_send(
     payload: GuestChatSendIn,
     background_tasks: BackgroundTasks,
-    request: Request,
     db: Session = Depends(get_db),
 ):
     text_clean = (payload.text or "").strip()
@@ -6976,18 +6975,8 @@ def public_guest_chat_send(
     if len(text_clean) > 4000:
         raise HTTPException(status_code=400, detail="Сообщение слишком длинное")
     assert_public_intake_open(db)
-    validate_processing_consent(
-        pd_consent=payload.pd_consent,
-        consent_version=payload.consent_version,
-    )
 
     chat, token, created = _ensure_guest_chat(db, payload.guest_token)
-    record_consent(
-        db,
-        request,
-        form_code="guest_chat",
-        guest_token=token,
-    )
     reply_id, reply_quote = _resolve_reply_target(db, chat.id, payload.reply_to_message_id)
     msg = ChatMessage(
         chat_id=chat.id,

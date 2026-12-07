@@ -13,7 +13,7 @@
 1. Гость пишет в `/messages` → `POST /public/guest-chats/messages`.
 2. Backend (если менеджер ещё не отвечал в треде) вызывает webhook узла **«Webhook (сайт)»** в консультанте:
    `N8N_GUEST_CHAT_WEBHOOK_URL`.
-3. Тот же AI Agent + инструменты (`search_cars`, `get_car`, `get_faq`, `create_lead`).
+3. Тот же AI Agent + инструменты (`search_cars`, `get_car`, `get_faq`). Заявку бот не создаёт и контакты не собирает: отправляет на форму сайта.
 4. Узел **«Канал ответа»** → **«Ответ в чат сайта»** → `POST /integrations/n8n/bot/guest-reply`.
 5. Фронт подтягивает сообщение с `message_type=assistant`.
 
@@ -58,4 +58,4 @@ Telegram-ветка не меняется: Trigger → личка → Agent → 
 }
 ```
 
-Заявки из web-чата уходят с `source: "guest_web"`.
+Бот не создаёт заявку из чата. Когда человек готов оставить имя и телефон, ответ содержит ссылку на `https://avtovozom.com/request-quote` (для конкретного лота — `?car_id=`). Согласия остаются на этой форме.

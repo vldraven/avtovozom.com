@@ -71,10 +71,14 @@ class GuestChatApiTests(unittest.TestCase):
         body.update(fields)
         return body
 
-    def test_guest_message_without_consent_is_rejected(self):
+    @patch("app.main.notify_guest_chat_started")
+    @patch("app.main.notify_guest_chat_message")
+    def test_guest_message_without_consent_is_accepted(self, mock_msg, mock_started):
         res = self.client.post("/public/guest-chats/messages", json={"text": "Без согласия"})
-        self.assertEqual(res.status_code, 400, res.text)
-        self.assertIn("согласи", res.text.lower())
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(self.db.query(PdConsentLog).count(), 0)
+        mock_started.assert_called_once()
+        mock_msg.assert_not_called()
 
     def test_review_mode_blocks_new_guest_message(self):
         from sqlalchemy import text

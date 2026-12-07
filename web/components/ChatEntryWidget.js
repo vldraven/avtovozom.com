@@ -20,9 +20,7 @@ import {
   chatEntryPathHidden,
   chatEntryRoleHidden,
 } from "../lib/chatEntryWidget";
-import { PdProcessingConsent } from "./PdConsentCheckbox";
 import { getGuestChatToken, guestNeedsAiReply, setGuestChatToken } from "../lib/guestChat";
-import { guestPdConsentGranted, processingConsentFields } from "../lib/pdConsent";
 import { useSiteMode } from "../lib/siteMode";
 import { sanitizeConsultantReplyText } from "../lib/consultantReplyText";
 import {
@@ -116,18 +114,12 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
   const [loadingThread, setLoadingThread] = useState(false);
   const [guestAwaitingAi, setGuestAwaitingAi] = useState(false);
   const [sending, setSending] = useState(false);
-  const [guestPdConsent, setGuestPdConsent] = useState(false);
-
-  useEffect(() => {
-    setGuestPdConsent(guestPdConsentGranted());
-  }, []);
   const [consultOpen, setConsultOpen] = useState(false);
   const [consultComment, setConsultComment] = useState("");
   const threadEndRef = useRef(null);
 
   const { reviewMode } = useSiteMode();
   const isGuest = !token;
-  const guestCanSend = !isGuest || guestPdConsent;
   const hiddenByPath = chatEntryPathHidden(router.pathname, router.asPath);
   const hiddenByRole = chatEntryRoleHidden(me?.role);
   const hidden = suppressed || hiddenByPath || hiddenByRole;
@@ -402,7 +394,6 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
       body: JSON.stringify({
         guest_token: guestToken || getGuestChatToken() || null,
         text,
-        ...processingConsentFields({ termsAccepted: false }),
       }),
     });
     const body = await res.json().catch(() => ({}));
@@ -441,10 +432,6 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
   const handleSend = async (rawText) => {
     const text = String(rawText || draft || "").trim();
     if (!text || sending) return;
-    if (isGuest && !guestPdConsent) {
-      setSendErr("Отметьте согласие на обработку сообщения, прежде чем отправить его.");
-      return;
-    }
     setSending(true);
     setSendErr("");
     try {
@@ -544,7 +531,7 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
                       key={item}
                       type="button"
                       className="chat-entry__suggestion"
-                      disabled={sending || !guestCanSend}
+                      disabled={sending}
                       onClick={() => handleSend(item)}
                     >
                       {item}
@@ -595,14 +582,6 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
             }}
           >
             {sendErr ? <p className="chat-entry__err">{sendErr}</p> : null}
-            {isGuest ? (
-              <PdProcessingConsent
-                guest
-                checked={guestPdConsent}
-                onChange={setGuestPdConsent}
-                id="chat-entry-pd-consent"
-              />
-            ) : null}
             {isGuest && guestAwaitingAi && hasThread ? (
               <p className="chat-entry__hint muted" aria-live="polite">
                 Консультант печатает…
@@ -616,9 +595,9 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
                 value={draft}
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder={hasThread ? "Сообщение…" : "Свой вопрос…"}
-                disabled={sending || (isGuest && !guestPdConsent)}
+                disabled={sending}
               />
-              <button type="submit" className="chat-entry__send" disabled={sending || !draft.trim() || (isGuest && !guestPdConsent)}>
+              <button type="submit" className="chat-entry__send" disabled={sending || !draft.trim()}>
                 {sending ? "…" : "→"}
               </button>
             </label>
