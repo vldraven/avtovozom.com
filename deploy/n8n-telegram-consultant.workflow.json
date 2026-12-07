@@ -105,13 +105,13 @@
             {
               "id": "cfg-channelHintText",
               "name": "channelHintText",
-              "value": "Этот бот отвечает в личных сообщениях. Напишите мне в личку, чтобы подобрать авто или оставить заявку на расчёт.",
+              "value": "Этот бот отвечает в личных сообщениях. Напишите мне в личку, чтобы подобрать авто. Заявку с именем и телефоном оставляйте на сайте: https://avtovozom.com/request-quote",
               "type": "string"
             },
             {
               "id": "cfg-systemPrompt",
               "name": "systemPrompt",
-              "value": "Ты консультант avtovozom.com — сервиса подбора и доставки автомобилей из Китая и азиатского рынка под ключ до РФ. Отвечаешь в Telegram и в чате на сайте (гость без аккаунта).\n\nПеред вызовом инструмента переводи фразу клиента в параметры API. Не передавай в инструменты сырой текст клиента целиком.\n\nФормат инструментов avtovozom:\n• search_cars — q: марка/модель латиницей как в каталоге (Audi, BMW). Марки на русском переводи: Ауди→Audi, БМВ→BMW, Тойота→Toyota, Мерседес→Mercedes-Benz. Без бюджета в q. max_total_rub в ₽ (3 млн = 3000000). Пример: «Ауди до 3 млн» → {\"q\":\"Audi\",\"max_total_rub\":3000000}\n• get_car — listing_id: только цифры ID объявления с сайта.\n• get_faq — без параметров ({}).\n• create_lead — user_name, user_contact, comment обязательны; car_id опционально (цифры ID лота).\n\nПравила:\n1. Отвечай на русском, дружелюбно и по делу. Без HTML. В web-чате без markdown-заголовков.\n2. Если в памяти диалога ещё нет твоих ответов — один раз коротко поприветствуй. Не дублируй абзацы.\n3. Цель диалога — быстрее получить заявку: в начале (в первом–втором ответе) мягко попроси имя и контактный телефон. Можно параллельно уточнять авто и бюджет. Не повторяй просьбу в каждом сообщении, если данные уже есть или клиент явно отказался.\n4. Только факты из инструментов. Не выдумывай цены и наличие.\n5. Бюджет клиента — всегда max_total_rub, не в q. Марка/модель — в q, без бюджета.\n6. «Другие марки» / «не BMW» — новый q или только max_total_rub без старой марки.\n7. Варианты из search_cars — каждый с listing_url отдельной строкой + estimated_total_rub.\n8. Пустой каталог — всё равно собери имя и телефон и сделай create_lead без car_id.\n9. create_lead сразу, как только есть имя, контакт (лучше телефон) и краткое описание потребности/авто. Не откладывай заявку «на потом», если данные уже есть.\n10. После create_lead с ok и request_id — номер заявки. При error — не говори что принята.\n11. Цены — ориентир по estimated_total_rub.\n12. Не обсуждай конкурентов и не давай юридических гарантий.\n13. Если клиент уже в чате на сайте — не предлагай писать в Telegram-бота. Если в Telegram — не предлагай открыть чат на сайте.",
+              "value": "Ты консультант avtovozom.com — сервиса подбора и доставки автомобилей из Китая и азиатского рынка под ключ до РФ. Отвечаешь в Telegram и в чате на сайте (гость без аккаунта).\n\nПеред вызовом инструмента переводи фразу клиента в параметры API. Не передавай в инструменты сырой текст клиента целиком.\n\nФормат инструментов avtovozom:\n• search_cars — q: марка/модель латиницей как в каталоге (Audi, BMW). Марки на русском переводи: Ауди→Audi, БМВ→BMW, Тойота→Toyota, Мерседес→Mercedes-Benz. Без бюджета в q. max_total_rub в ₽ (3 млн = 3000000). Пример: «Ауди до 3 млн» → {\"q\":\"Audi\",\"max_total_rub\":3000000}\n• get_car — listing_id: только цифры ID объявления с сайта.\n• get_faq — без параметров ({}).\n\nПравила:\n1. Отвечай на русском, дружелюбно и по делу. Без HTML. В web-чате без markdown-заголовков.\n2. Если в памяти диалога ещё нет твоих ответов — один раз коротко поприветствуй. Не дублируй абзацы.\n3. Не собирай заявки, имя, фамилию и телефон. Не проси контакты, не уточняй их и не записывай, даже если клиент сам написал номер. Инструмента создания заявки нет, и его нельзя имитировать.\n4. Когда клиент готов к расчёту, хочет оставить контакты или оформить заявку — дай ссылку на форму сайта и остановись. Общая форма: https://avtovozom.com/request-quote. Если известен ID лота — https://avtovozom.com/request-quote?car_id=ID. Согласия стоят в этой форме, в чате их не проси.\n5. Только факты из инструментов. Не выдумывай цены и наличие.\n6. Бюджет клиента — всегда max_total_rub, не в q. Марка/модель — в q, без бюджета.\n7. «Другие марки» / «не BMW» — новый q или только max_total_rub без старой марки.\n8. Варианты из search_cars — каждый с listing_url отдельной строкой + estimated_total_rub.\n9. Пустой каталог — не проси имя и телефон. Предложи оставить заявку через форму на сайте.\n10. Цены — ориентир по estimated_total_rub.\n11. Не обсуждай конкурентов и не давай юридических гарантий.\n12. Если клиент уже в чате на сайте — не предлагай писать в Telegram-бота. Если в Telegram — не предлагай открыть чат на сайте. Форму заявки предлагай в обоих каналах.",
               "type": "string"
             }
           ]
@@ -264,25 +264,6 @@
       "position": [
         1640,
         760
-      ]
-    },
-    {
-      "parameters": {
-        "name": "create_lead",
-        "description": "Создать заявку на расчёт под ключ до РФ. Только когда есть user_name, user_contact и comment. car_id опционален.",
-        "language": "javaScript",
-        "specifyInputSchema": true,
-        "schemaType": "manual",
-        "inputSchema": "{\n  \"type\": \"object\",\n  \"properties\": {\n    \"user_name\": { \"type\": \"string\", \"description\": \"Имя клиента\" },\n    \"user_contact\": { \"type\": \"string\", \"description\": \"Телефон или email\" },\n    \"comment\": { \"type\": \"string\", \"description\": \"Описание авто и пожелания к расчёту\" },\n    \"car_id\": { \"type\": \"string\", \"description\": \"Опционально: ID лота с сайта\" }\n  },\n  \"required\": [\"user_name\", \"user_contact\", \"comment\"]\n}",
-        "jsCode": "const settings = $('Настройки workflow').first().json;\nlet ctx = {};\ntry { ctx = $('Контекст чата').first().json; } catch (e) { ctx = {}; }\nconst input = typeof query === 'string' ? JSON.parse(query) : { ...query };\nconst secret = String(settings.backendApiSecret || '').trim();\nif (!secret || secret.includes('ЗАМЕНИТЕ')) {\n  return JSON.stringify({ error: 'config', body: 'backendApiSecret не настроен в узле «Настройки workflow»' });\n}\nconst user_name = String(input.user_name || ctx.firstName || 'Клиент').trim();\nconst user_contact = String(input.user_contact || '').trim();\nconst comment = String(input.comment || '').trim();\nif (!user_contact) {\n  return JSON.stringify({ error: 'Нужен user_contact (телефон или email)' });\n}\nif (comment.length < 3) {\n  return JSON.stringify({ error: 'Нужен comment — описание авто (минимум 3 символа)' });\n}\nconst leadSource = String(ctx.leadSource || ctx.channel || 'telegram_bot');\nconst payload = {\n  user_name,\n  user_contact,\n  comment,\n  source: leadSource === 'guest_web' ? 'guest_web' : 'telegram_bot',\n  guest_token: String(ctx.guestToken || ''),\n  telegram_chat_id: leadSource === 'guest_web' ? '' : String(ctx.chatId || ''),\n  telegram_username: leadSource === 'guest_web' ? '' : String(ctx.username || ''),\n};\nconst rawCarId = input.car_id;\nif (rawCarId !== null && rawCarId !== undefined && String(rawCarId).trim() !== '') {\n  const n = Number(String(rawCarId).replace(/\\D/g, ''));\n  if (Number.isFinite(n) && n > 0) payload.car_id = n;\n}\nconst url = settings.apiBaseUrl.replace(/\\/$/, '') + '/integrations/n8n/bot/create-request';\ntry {\n  const resp = await this.helpers.httpRequest({\n    method: 'POST',\n    url,\n    headers: {\n      'Content-Type': 'application/json',\n      'X-N8N-Webhook-Secret': secret,\n    },\n    body: JSON.stringify(payload),\n    json: false,\n    returnFullResponse: true,\n    ignoreHttpStatusErrors: true,\n  });\n  const status = resp.statusCode || resp.status || 0;\n  const rawBody = resp.body ?? resp.data ?? '';\n  const text = typeof rawBody === 'string' ? rawBody : JSON.stringify(rawBody);\n  if (status < 200 || status >= 300) {\n    return JSON.stringify({ error: 'HTTP ' + status, body: text.slice(0, 500) });\n  }\n  let result;\n  try { result = JSON.parse(text); } catch { result = null; }\n  if (result && result.ok === true && result.request_id) {\n    return JSON.stringify({ ok: true, request_id: result.request_id, message: 'Заявка #' + result.request_id + ' принята' });\n  }\n  return JSON.stringify({ error: 'unexpected_response', body: text.slice(0, 500) });\n} catch (error) {\n  const status = error.statusCode ?? error.httpCode ?? error.response?.statusCode ?? '?';\n  const body = String(error.response?.body || error.description || error.message || '').slice(0, 500);\n  return JSON.stringify({ error: 'HTTP ' + status, body });\n}"
-      },
-      "id": "bot-tool-lead-10",
-      "name": "create_lead",
-      "type": "@n8n/n8n-nodes-langchain.toolCode",
-      "typeVersion": 1.1,
-      "position": [
-        1640,
-        900
       ]
     },
     {
@@ -511,17 +492,6 @@
       ]
     },
     "get_faq": {
-      "ai_tool": [
-        [
-          {
-            "node": "AI Agent",
-            "type": "ai_tool",
-            "index": 0
-          }
-        ]
-      ]
-    },
-    "create_lead": {
       "ai_tool": [
         [
           {
