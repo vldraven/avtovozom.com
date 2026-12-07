@@ -363,18 +363,20 @@ export default function RequestQuotePage() {
                       onTermsAccepted={setTermsAccepted}
                       idPrefix="request-quote"
                     />
-                    <button
-                      type="submit"
-                      className="btn btn-primary request-quote-submit"
-                      disabled={busy || !pdConsent || !termsAccepted}
-                    >
-                      {busy ? "Отправка…" : "Отправить заявку"}
-                    </button>
-                    <p className="muted request-quote-footnote">
-                      Уже есть аккаунт?{" "}
-                      <Link href={`/auth?next=${encodeURIComponent(authNext)}`}>Войдите</Link> и отправьте заявку
-                      в один клик.
-                    </p>
+                    <div className="request-quote-submit-row">
+                      <button
+                        type="submit"
+                        className="btn btn-primary request-quote-submit"
+                        disabled={busy || !pdConsent || !termsAccepted}
+                      >
+                        {busy ? "Отправка…" : "Отправить заявку"}
+                      </button>
+                      <p className="muted request-quote-footnote">
+                        Уже есть аккаунт?{" "}
+                        <Link href={`/auth?next=${encodeURIComponent(authNext)}`}>Войдите</Link> и отправьте заявку
+                        в один клик.
+                      </p>
+                    </div>
                   </div>
                 </form>
               </div>
