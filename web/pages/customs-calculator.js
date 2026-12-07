@@ -22,6 +22,11 @@ const ENGINE_TYPE_OPTIONS = [
   { value: "hybrid", label: "Гибрид" },
 ];
 
+const HYBRID_LAYOUT_OPTIONS = [
+  { value: "sequential", label: "Последовательный" },
+  { value: "parallel", label: "Параллельный" },
+];
+
 /** Desktop mockup 37: 4 сегмента. API: new|1-3|3-5|5-7|over_7 — «< 3» ≈ до 3 лет (1-3). */
 const AGE_SEGMENTS = [
   { value: "1-3", label: "< 3" },
@@ -48,7 +53,9 @@ const DEFAULT_FORM = {
   currency: "USD",
   engine_capacity: "2000",
   engine_type: "gasoline",
+  hybrid_layout: "sequential",
   power: "150",
+  electric_power_hp: "50",
   age: "3-5",
   owner_type: "individual",
 };
@@ -130,18 +137,37 @@ function resultGrandTotal(summary) {
   return Number(summary.total_rub);
 }
 
+function resultRows(summary, isCompany) {
+  const scheme = summary.payment_scheme || "";
+  const rows = [
+    ["Стоимость авто", summary.car_price_rub],
+    ["Таможенное оформление", summary.clearance_fee_rub],
+  ];
+  if (scheme === "aggregate" || scheme === "company_split") {
+    rows.push(
+      ["Таможенная пошлина", summary.duty_rub],
+      ["Акциз", summary.excise_rub],
+      ["НДС", summary.vat_rub]
+    );
+  } else if (scheme === "unified_hybrid") {
+    rows.push(["Единая ставка (пошлина, акциз и НДС)", summary.duty_rub]);
+  } else if (isCompany) {
+    rows.push(["Пошлина, акциз и НДС (оценка)", summary.duty_rub]);
+  } else {
+    rows.push(["Таможенная пошлина", summary.duty_rub]);
+  }
+  rows.push(["Утилизационный сбор", summary.utilization_fee_rub]);
+  return rows;
+}
+
 function ResultCard({ summary, isCompany, disclaimer }) {
   if (!summary) return null;
+  const rows = resultRows(summary, isCompany);
   return (
     <section className="customs-calc-result customs-calc-result--ink" aria-live="polite">
       <p className="customs-calc-result__eyebrow">Оценка ввоза</p>
       <dl className="customs-calc-result__list">
-        {[
-          ["Стоимость авто", summary.car_price_rub],
-          ["Таможенное оформление", summary.clearance_fee_rub],
-          [isCompany ? "Пошлина, акциз и НДС (оценка)" : "Таможенная пошлина", summary.duty_rub],
-          ["Утилизационный сбор", summary.utilization_fee_rub],
-        ].map(([label, val]) => (
+        {rows.map(([label, val]) => (
           <div key={label} className="customs-calc-result__row">
             <dt>{label}</dt>
             <dd>{formatRub(val)}</dd>
@@ -152,6 +178,9 @@ function ResultCard({ summary, isCompany, disclaimer }) {
           <dd>{formatRub(resultGrandTotal(summary))}</dd>
         </div>
       </dl>
+      {summary.detail_note ? (
+        <p className="customs-calc-result__detail">{summary.detail_note}</p>
+      ) : null}
       {disclaimer ? (
         <p className="customs-calc-result__disclaimer customs-calc-result__disclaimer--in-card">
           {disclaimer}
@@ -189,6 +218,10 @@ export default function CustomsCalculatorPage() {
   const { reviewMode } = useSiteMode();
   const [form, setForm] = useState(DEFAULT_FORM);
   const isElectric = form.engine_type === "electric";
+  const isHybrid = form.engine_type === "hybrid";
+  const isSequential = isHybrid && form.hybrid_layout !== "parallel";
+  const isParallel = isHybrid && form.hybrid_layout === "parallel";
+  const evPowerOnly = isElectric || isSequential;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [result, setResult] = useState(null);
@@ -216,7 +249,18 @@ export default function CustomsCalculatorPage() {
       if (t === "electric") {
         return { ...p, engine_type: t, engine_capacity: "0" };
       }
-      if (p.engine_type === "electric" && (p.engine_capacity === "0" || p.engine_capacity === "")) {
+      if (t === "hybrid") {
+        return {
+          ...p,
+          engine_type: t,
+          hybrid_layout: p.hybrid_layout || "sequential",
+          engine_capacity:
+            p.engine_type === "electric" || p.engine_capacity === "0" || p.engine_capacity === ""
+              ? "1500"
+              : p.engine_capacity,
+        };
+      }
+      if ((p.engine_type === "electric" || p.engine_capacity === "0" || p.engine_capacity === "") && t !== "electric") {
         return { ...p, engine_type: t, engine_capacity: "2000" };
       }
       return { ...p, engine_type: t };
@@ -236,17 +280,35 @@ export default function CustomsCalculatorPage() {
     setResult(null);
     try {
       const priceRaw = parseGroupedNumber(form.price);
+      const evOnly = form.engine_type === "electric" || (form.engine_type === "hybrid" && form.hybrid_layout !== "parallel");
+      const parallel = form.engine_type === "hybrid" && form.hybrid_layout === "parallel";
       const payload = {
         price: Number(priceRaw),
         currency: form.currency.trim().toUpperCase(),
-        engine_capacity: Number(form.engine_capacity),
+        engine_capacity: evOnly ? 0 : Number(form.engine_capacity),
         engine_type: form.engine_type,
         power: Number(form.power),
         age: form.age,
         owner_type: form.owner_type,
       };
+      if (form.engine_type === "hybrid") {
+        payload.hybrid_layout = parallel ? "parallel" : "sequential";
+        if (parallel) payload.electric_power_hp = Number(form.electric_power_hp);
+      }
       if (!priceRaw || !(payload.price > 0)) {
         setError("Укажите стоимость авто.");
+        return;
+      }
+      if (!(payload.power > 0)) {
+        setError(evOnly ? "Укажите 30-минутную мощность электромотора." : "Укажите мощность двигателя.");
+        return;
+      }
+      if (parallel && !(payload.electric_power_hp >= 0)) {
+        setError("Укажите 30-минутную мощность электромотора.");
+        return;
+      }
+      if (!evOnly && !(payload.engine_capacity >= 50)) {
+        setError("Укажите объём двигателя не менее 50 см³.");
         return;
       }
       const res = await fetch(`${API_URL}/public/customs-calculator/estimate`, {
@@ -355,38 +417,73 @@ export default function CustomsCalculatorPage() {
                 </label>
               </div>
 
-              <div className="customs-calc-pair">
-                <label className="form-label">
-                  <span className="form-label__text">
-                    {isElectric ? "Объём ДВС, см³" : "Объём двигателя, см³"}
-                  </span>
-                  <input
-                    className="input"
-                    type="number"
-                    min={isElectric ? "0" : "50"}
-                    step="1"
-                    value={form.engine_capacity}
-                    onChange={(e) => setForm((p) => ({ ...p, engine_capacity: e.target.value }))}
-                    required
-                  />
-                  {isElectric ? (
+              <div className={`customs-calc-pair${evPowerOnly ? " customs-calc-pair--single" : ""}`}>
+                {evPowerOnly ? (
+                  <label className="form-label">
+                    <span className="form-label__text">30-минутная мощность, л.с.</span>
+                    <input
+                      className="input"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.power}
+                      onChange={(e) => setForm((p) => ({ ...p, power: e.target.value }))}
+                      required
+                    />
                     <span className="customs-calc-hint muted">
-                      Для электромобиля укажите 0 — рабочего объёма ДВС нет.
+                      Максимальная 30-минутная мощность тяговых электромоторов из ЭПТС или ОТТС.
+                      Если моторов несколько — сумма. Не пиковая мощность из рекламы.
                     </span>
-                  ) : null}
-                </label>
+                  </label>
+                ) : (
+                  <label className="form-label">
+                    <span className="form-label__text">Объём двигателя, см³</span>
+                    <input
+                      className="input"
+                      type="number"
+                      min="50"
+                      step="1"
+                      value={form.engine_capacity}
+                      onChange={(e) => setForm((p) => ({ ...p, engine_capacity: e.target.value }))}
+                      required
+                    />
+                  </label>
+                )}
+                {evPowerOnly ? null : (
+                  <label className="form-label">
+                    <span className="form-label__text">
+                      {isParallel ? "Мощность ДВС, л.с." : "Мощность, л.с."}
+                    </span>
+                    <input
+                      className="input"
+                      type="number"
+                      min="1"
+                      step="1"
+                      value={form.power}
+                      onChange={(e) => setForm((p) => ({ ...p, power: e.target.value }))}
+                      required
+                    />
+                  </label>
+                )}
+              </div>
+
+              {isParallel ? (
                 <label className="form-label">
-                  <span className="form-label__text">Мощность, л.с.</span>
+                  <span className="form-label__text">30-минутная мощность электромотора, л.с.</span>
                   <input
                     className="input"
                     type="number"
-                    min="1"
-                    value={form.power}
-                    onChange={(e) => setForm((p) => ({ ...p, power: e.target.value }))}
+                    min="0"
+                    step="1"
+                    value={form.electric_power_hp}
+                    onChange={(e) => setForm((p) => ({ ...p, electric_power_hp: e.target.value }))}
                     required
                   />
+                  <span className="customs-calc-hint muted">
+                    Для утильсбора складывается с мощностью ДВС. Берите 30-минутную мощность из документов, не пиковую.
+                  </span>
                 </label>
-              </div>
+              ) : null}
 
               <Segmented
                 label="Тип двигателя"
@@ -394,6 +491,22 @@ export default function CustomsCalculatorPage() {
                 options={ENGINE_TYPE_OPTIONS}
                 onChange={onEngineTypeChange}
               />
+
+              {isHybrid ? (
+                <Segmented
+                  label="Тип гибрида"
+                  value={isParallel ? "parallel" : "sequential"}
+                  options={HYBRID_LAYOUT_OPTIONS}
+                  onChange={(v) => setForm((p) => ({ ...p, hybrid_layout: v }))}
+                />
+              ) : null}
+              {isHybrid ? (
+                <p className="customs-calc-hint muted">
+                  {isParallel
+                    ? "Параллельный: бензиновый или дизельный двигатель крутит колёса вместе с электромотором или вместо него. Последовательно-параллельные схемы (когда ДВС связан с колёсами) считайте здесь."
+                    : "Последовательный: бензиновый двигатель только заряжает батарею и не крутит колёса. Таможня считает такую машину как электромобиль."}
+                </p>
+              ) : null}
 
               <div className="customs-calc-pair customs-calc-only-mobile">
                 <div className="form-label">
