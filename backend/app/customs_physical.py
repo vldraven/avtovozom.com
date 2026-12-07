@@ -1,14 +1,19 @@
 """
-Расчёт таможенных платежей для физлица (ЕТС) по ЕТТ ЕАЭС и ПП РФ.
+Расчёт таможенных платежей для физлица по ЕТТ ЕАЭС, решению Совета ЕЭК № 107 и ПП РФ.
 
-Пошлина (легковые, бензин/дизель/гибрид с ДВС): до 3 лет — max(%×тамож. стоимость в ₽, мин. €/см³×см³×курс)
-  по ступеням таможенной стоимости в EUR; 3–5 / 5–7 / старше 7 лет — €/см³ по диапазонам объёма (таблицы как на
-  drom.ru/customs/cartable.php §3). Электромобиль до 3 лет — процент от стоимости (по умолчанию 15%); старше — опционально €/кВт.
+Бензин, дизель и параллельный гибрид (ДВС крутит колёса, не субпозиция 8703 80): единая ставка
+пошлин и налогов. До 3 лет — max(%×тамож. стоимость в ₽, мин. €/см³×см³×курс) по ступеням стоимости
+в EUR; 3–5 / 5–7 / старше 7 лет — €/см³ по объёму. Акциз и НДС в единую ставку уже входят.
 
-Таможенный сбор за оформление — ступени ПП РФ № 1637 (ред. консультант LAW_491874); правка через YAML.
+Электромобиль и последовательный гибрид (колёса крутит только электромотор, 8703 80): совокупный
+таможенный платёж — пошлина 15% от таможенной стоимости (ЕТТ, любой возраст), акциз по ст. 193 НК РФ
+с 30-минутной мощности, НДС 22% со стоимости, пошлины и акциза (ст. 160 и п. 3 ст. 164 НК РФ).
 
-Утилизационный сбор (ПП № 1291): льгота для физлиц до порога мощности (по умолч. 160 л.с. ДВС, 80 л.с. электро);
-выше — УС = базовая ставка × **один** коэффициент из перечня (зависит от объёма двигателя и мощности; графики в конфиге).
+Таможенный сбор за оформление — ступени ПП РФ № 1637; правка через YAML.
+
+Утилизационный сбор (ПП № 1291 в ред. ПП № 1713): для электро и последовательного гибрида мощность —
+максимальная 30-минутная мощность электромоторов; для иного гибрида — сумма мощности ДВС и этой
+30-минутной мощности. Льгота физлица: до 160 л.с. у ДВС и до 80 л.с. у электро.
 """
 from __future__ import annotations
 
@@ -266,7 +271,9 @@ _DEFAULT_UTIL_ICE_BY_SCHEDULE: dict[str, dict[str, list[tuple[int, float]]]] = {
     "2025-12": _UTIL_ICE_STAIRS_2025_12,
 }
 
-_UTIL_EV_STAIRS_2026_01: list[tuple[int, float]] = [
+# Прежняя встроенная шкала 2026 (не из перечня ПП № 1291). Если админка сохранила её как есть,
+# подменяем официальными коэффициентами ПП № 1713.
+_LEGACY_UTIL_EV_STAIRS_2026_01: list[tuple[int, float]] = [
     (80, 58.7),
     (100, 68.4),
     (130, 79.7),
@@ -283,6 +290,32 @@ _UTIL_EV_STAIRS_2026_01: list[tuple[int, float]] = [
     (460, 199.2),
     (500, 199.2),
     (999_999, 199.2),
+]
+
+# ПП РФ № 1291 в ред. ПП № 1713, коэффициенты 2026 года. K = сумма / 20 000 ₽.
+# Верхние границы — целые л.с. из перечня («не выше N л.с.»). 130 л.с. уже следующая ступень после 129,99.
+# Строка до 80 л.с. — коммерческий коэффициент; льгота физлица 3 400/5 200 ₽ применяется отдельно.
+_UTIL_EV_UNDER3_2026: list[tuple[int, float]] = [
+    (80, 40.04),
+    (100, 49.56),
+    (129, 65.88),
+    (160, 78.0),
+    (190, 92.4),
+    (220, 109.68),
+    (250, 129.96),
+    (280, 153.96),
+    (999_999, 182.4),
+]
+_UTIL_EV_FROM3_2026: list[tuple[int, float]] = [
+    (80, 70.44),
+    (100, 82.08),
+    (129, 95.64),
+    (160, 111.36),
+    (190, 129.72),
+    (220, 151.2),
+    (250, 176.16),
+    (280, 205.2),
+    (999_999, 239.04),
 ]
 
 _UTIL_EV_STAIRS_2025_12: list[tuple[int, float]] = [
@@ -304,8 +337,8 @@ _UTIL_EV_STAIRS_2025_12: list[tuple[int, float]] = [
     (999_999, 152.0),
 ]
 
-_DEFAULT_UTIL_EV_BY_SCHEDULE: dict[str, list[tuple[int, float]]] = {
-    "2026-01": _UTIL_EV_STAIRS_2026_01,
+_DEFAULT_UTIL_EV_BY_SCHEDULE: dict[str, Any] = {
+    "2026-01": {"under_3": _UTIL_EV_UNDER3_2026, "from_3": _UTIL_EV_FROM3_2026},
     "2025-12": _UTIL_EV_STAIRS_2025_12,
 }
 
@@ -395,6 +428,25 @@ def _ev_sched_raw(o_sched: Any, util_under3: bool) -> Any:
     return o_sched
 
 
+def _is_legacy_ev_flat(stairs: list[tuple[int, float]]) -> bool:
+    legacy = _LEGACY_UTIL_EV_STAIRS_2026_01
+    if len(stairs) != len(legacy):
+        return False
+    for (hp_a, k_a), (hp_b, k_b) in zip(stairs, legacy):
+        if int(hp_a) != int(hp_b) or abs(float(k_a) - float(k_b)) > 1e-9:
+            return False
+    return True
+
+
+def _default_ev_stairs(schedule: str, util_under3: bool) -> list[tuple[int, float]]:
+    raw = _DEFAULT_UTIL_EV_BY_SCHEDULE.get(schedule) or _DEFAULT_UTIL_EV_BY_SCHEDULE["2026-01"]
+    raw = _ev_sched_raw(raw, util_under3)
+    parsed = _parse_power_stairs_yaml(raw)
+    if parsed:
+        return parsed
+    return list(_UTIL_EV_UNDER3_2026 if util_under3 else _UTIL_EV_FROM3_2026)
+
+
 def _resolve_ev_power_stairs(
     schedule: str,
     pp: dict[str, Any],
@@ -408,9 +460,9 @@ def _resolve_ev_power_stairs(
     raw = root.get(sched) or root.get("2026-01")
     raw = _ev_sched_raw(raw, util_under3)
     parsed = _parse_power_stairs_yaml(raw)
-    if parsed:
+    if parsed and not _is_legacy_ev_flat(parsed):
         return parsed
-    return _DEFAULT_UTIL_EV_BY_SCHEDULE.get(sched) or _DEFAULT_UTIL_EV_BY_SCHEDULE["2026-01"]
+    return _default_ev_stairs(sched, util_under3)
 
 
 def _utilization_ice_table(
@@ -557,17 +609,10 @@ def duty_physical_person(
     extra["customs_value_eur"] = round(customs_eur, 2)
 
     if engine_type == "electric":
-        if age in ("new", "1-3"):
-            pct = float(pp.get("duty_electric_percent_under_3", 15.0)) / 100.0
-            extra["duty_percent_applied"] = pct * 100.0
-            return float(customs_value_rub) * pct, "electric_percent_under_3", extra
-        eur_kw = float(pp.get("duty_electric_eur_per_kw_over_3", 0.0))
-        if eur_kw > 0 and power_hp > 0:
-            kw = float(power_hp) * 0.73549875
-            duty = kw * eur_kw * float(eur_rub)
-            extra["duty_kw"] = round(kw, 2)
-            return round(duty, 2), "electric_eur_per_kw", extra
-        return 0.0, "electric_duty_unconfigured", extra
+        # Субпозиция 8703 80: пошлина по ЕТТ, не единая ставка по возрасту. Ставка не зависит от возраста.
+        pct = float(pp.get("duty_electric_percent", pp.get("duty_electric_percent_under_3", 15.0))) / 100.0
+        extra["duty_percent_applied"] = pct * 100.0
+        return round(float(customs_value_rub) * pct, 2), "electric_percent_ett", extra
 
     if age in ("new", "1-3"):
         for max_eur, pct, min_eur_cc in _parse_under3_eur_brackets(pp):
@@ -635,6 +680,115 @@ def utilization_physical(
     return fee, mode, k_val
 
 
+# Ст. 193 НК РФ в ред. ФЗ от 28.11.2025 № 425-ФЗ. Ставка умножается на всю мощность, не на превышение порога.
+# Границы: «до N включительно» / «свыше N и до M включительно».
+_EXCISE_RUB_PER_HP_2026: list[tuple[int, int]] = [
+    (90, 0),
+    (150, 64),
+    (200, 613),
+    (300, 1004),
+    (400, 1711),
+    (500, 1771),
+    (10**9, 1829),
+]
+
+# П. 3 ст. 164 НК РФ с 1 января 2026 года. База ввоза — п. 1 ст. 160: стоимость + пошлина + акциз.
+VAT_IMPORT_RATE = 0.22
+
+
+def excise_passenger_car_rub(power_hp: int) -> tuple[float, int]:
+    """Акциз на легковой автомобиль, ₽, и ставка ₽/л.с. для 2026 года."""
+    hp = max(0, int(power_hp))
+    rate = _EXCISE_RUB_PER_HP_2026[-1][1]
+    for limit, rub_per_hp in _EXCISE_RUB_PER_HP_2026:
+        if hp <= limit:
+            rate = rub_per_hp
+            break
+    return float(hp * rate), int(rate)
+
+
+def vat_import_rub(customs_value_rub: float, duty_rub: float, excise_rub: float) -> float:
+    base = float(customs_value_rub) + float(duty_rub) + float(excise_rub)
+    return round(base * VAT_IMPORT_RATE, 2)
+
+
+def is_aggregate_customs(engine_type: str, hybrid_layout: str | None) -> bool:
+    """Совокупный платёж (пошлина + акциз + НДС), а не единая ставка физлица."""
+    et = (engine_type or "").strip().lower()
+    if et == "electric":
+        return True
+    return et == "hybrid" and (hybrid_layout or "").strip().lower() == "sequential"
+
+
+def normalize_hybrid_layout(engine_type: str, hybrid_layout: str | None) -> str | None:
+    if (engine_type or "").strip().lower() != "hybrid":
+        return None
+    layout = (hybrid_layout or "parallel").strip().lower()
+    if layout not in ("parallel", "sequential"):
+        return "parallel"
+    return layout
+
+
+def traction_power_hp(
+    *,
+    engine_type: str,
+    hybrid_layout: str | None,
+    power: int,
+    electric_power_hp: int | None,
+) -> tuple[int, str]:
+    """
+    Мощность для акциза и утильсбора.
+
+    Электро и последовательный гибрид — только максимальная 30-минутная мощность электромоторов
+    (если их несколько, в поле уже сумма). Параллельный гибрид — мощность ДВС плюс 30-минутная
+    мощность электромотора (ПП № 1291, письмо Минфина о базе акциза, когда оба мотора крутят колёса).
+    """
+    et = (engine_type or "").strip().lower()
+    layout = normalize_hybrid_layout(et, hybrid_layout)
+    if et == "electric" or layout == "sequential":
+        return max(0, int(power)), "ev_30min"
+    if layout == "parallel":
+        ice = max(0, int(power))
+        ev = max(0, int(electric_power_hp or 0))
+        return ice + ev, "ice_plus_ev_30min"
+    return max(0, int(power)), "ice"
+
+
+def _payment_detail_note(
+    *,
+    aggregate: bool,
+    owner_is_company: bool,
+    layout: str | None,
+    power_hp: int,
+    power_basis: str,
+    ice_hp: int,
+    ev_hp: int,
+) -> str:
+    if aggregate:
+        kind = "Последовательный гибрид" if layout == "sequential" else "Электромобиль"
+        base = (
+            f"{kind}: пошлина 15%, акциз и НДС 22% отдельно, утильсбор по 30-минутной мощности {power_hp} л.с."
+        )
+        if owner_is_company:
+            return f"{base} Льготы физлица по утильсбору нет."
+        return (
+            f"{base} Льготный утильсбор 3 400/5 200 ₽ — если мощность ≤ 80 л.с., "
+            "это одно авто за год и его не продают 12 месяцев."
+        )
+    if layout == "parallel":
+        if owner_is_company:
+            return (
+                f"Параллельный гибрид: акциз и НДС отдельно. Утильсбор по сумме мощностей "
+                f"{ice_hp} + {ev_hp} = {power_hp} л.с., без льготы физлица."
+            )
+        return (
+            f"Параллельный гибрид: единая ставка по объёму ДВС, акциз и НДС уже внутри. "
+            f"Утильсбор по сумме мощностей {ice_hp} + {ev_hp} = {power_hp} л.с.; "
+            "льгота 3 400/5 200 ₽ — до 160 л.с."
+        )
+    return ""
+
+
 def compute_etc_individual(
     *,
     age: str,
@@ -645,18 +799,63 @@ def compute_etc_individual(
     currency: str,
     daily: CbrDailyRates,
     tariffs: dict[str, Any],
+    hybrid_layout: str | None = None,
+    electric_power_hp: int | None = None,
+    owner_type: str = "individual",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     pp = (tariffs.get("physical_person") or {}) if isinstance(tariffs.get("physical_person"), dict) else {}
+    et = (engine_type or "").strip().lower()
+    layout = normalize_hybrid_layout(et, hybrid_layout)
+    aggregate = is_aggregate_customs(et, layout)
+    traction, power_basis = traction_power_hp(
+        engine_type=et,
+        hybrid_layout=layout,
+        power=power,
+        electric_power_hp=electric_power_hp,
+    )
+    owner_is_company = (owner_type or "").strip().lower() == "company"
 
     customs_rub = price_rub_from_daily(daily, price, currency)
     eur_rub = eur_to_rub(daily)
     clearance = _clearance_from_tiers(customs_rub, parse_clearance_tiers(tariffs))
+    duty_type = "electric" if aggregate else et
     duty, mode, duty_extra = duty_physical_person(
-        age, engine_type, float(engine_capacity), customs_rub, eur_rub, pp, power_hp=power
+        age, duty_type, float(engine_capacity), customs_rub, eur_rub, pp, power_hp=traction
     )
-    util, util_mode, util_k = utilization_physical(age, power, float(engine_capacity), engine_type, pp)
 
-    total = clearance + duty + util
+    util_type = "electric" if aggregate else et
+    if owner_is_company:
+        util, util_k, util_mode = utilization_company_fee(
+            traction, float(engine_capacity), util_type, pp, age=age
+        )
+    else:
+        util, util_mode, util_k = utilization_physical(
+            age, traction, float(engine_capacity), util_type, pp
+        )
+
+    excise = 0.0
+    excise_rate = 0
+    vat = 0.0
+    if aggregate:
+        excise, excise_rate = excise_passenger_car_rub(traction)
+        vat = vat_import_rub(customs_rub, duty, excise)
+
+    total = clearance + duty + excise + vat + util
+    if aggregate:
+        scheme = "aggregate"
+    elif layout == "parallel":
+        scheme = "unified_hybrid"
+    else:
+        scheme = "unified"
+    note = _payment_detail_note(
+        aggregate=aggregate,
+        owner_is_company=owner_is_company,
+        layout=layout,
+        power_hp=traction,
+        power_basis=power_basis,
+        ice_hp=int(power) if layout == "parallel" else 0,
+        ev_hp=int(electric_power_hp or 0) if layout == "parallel" else traction,
+    )
 
     meta = {
         "duty_mode": mode,
@@ -668,6 +867,14 @@ def compute_etc_individual(
         "utilization_mode": util_mode,
         "util_coefficient": util_k,
         "util_ice_coeff_schedule": str(pp.get("util_ice_coeff_schedule", "2026-01")),
+        "payment_scheme": scheme,
+        "hybrid_layout": layout,
+        "power_hp_for_fees": traction,
+        "power_basis": power_basis,
+        "excise_rub": round(excise, 2),
+        "excise_rate_rub_per_hp": excise_rate if aggregate else None,
+        "vat_rub": round(vat, 2),
+        "detail_note": note,
     }
 
     out = {
@@ -675,6 +882,8 @@ def compute_etc_individual(
         "Customs value (RUB)": round(customs_rub, 2),
         "Clearance Fee (RUB)": clearance,
         "Duty (RUB)": round(duty, 2),
+        "Excise (RUB)": round(excise, 2),
+        "VAT (RUB)": round(vat, 2),
         "Utilization Fee (RUB)": util,
         "Total Pay (RUB)": round(total, 2),
     }
@@ -692,7 +901,13 @@ def export_util_tables_as_dict(*, individual: bool) -> dict[str, Any]:
         ice_out[sched] = {band: _stairs_to_jsonable(rows) for band, rows in tbl.items()}
     ev_out: dict[str, Any] = {}
     for sched, rows in _DEFAULT_UTIL_EV_BY_SCHEDULE.items():
-        ev_out[sched] = _stairs_to_jsonable(rows)
+        if isinstance(rows, dict) and "under_3" in rows and "from_3" in rows:
+            ev_out[sched] = {
+                "under_3": _stairs_to_jsonable(rows["under_3"]),
+                "from_3": _stairs_to_jsonable(rows["from_3"]),
+            }
+        else:
+            ev_out[sched] = _stairs_to_jsonable(rows)
     out: dict[str, Any] = {
         "version": 1,
         "description": (

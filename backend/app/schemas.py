@@ -478,20 +478,38 @@ class UtilCoeffDefaultsOut(BaseModel):
 
 class CustomsCalcEstimateIn(BaseModel):
     age: str = Field(..., description="new|1-3|3-5|5-7|over_7")
-    engine_capacity: int = Field(..., ge=0, le=20000, description="Для электро допускается 0 (нет объёма ДВС).")
+    engine_capacity: int = Field(..., ge=0, le=20000, description="Для электро и последовательного гибрида допускается 0.")
     engine_type: str = Field(..., description="gasoline|diesel|electric|hybrid")
-    power: int = Field(..., ge=1, le=3000)
+    power: int = Field(
+        ...,
+        ge=1,
+        le=3000,
+        description="Для электро и последовательного гибрида — максимальная 30-минутная мощность, л.с. Для параллельного — мощность ДВС.",
+    )
     price: float = Field(..., gt=0, le=1_000_000_000)
     owner_type: str = Field(..., description="individual|company")
     currency: str = Field(..., min_length=3, max_length=3)
+    hybrid_layout: str | None = Field(
+        default=None,
+        description="Для гибрида: sequential (ДВС только генератор) или parallel (ДВС крутит колёса). Без поля гибрид считается параллельным.",
+    )
+    electric_power_hp: int | None = Field(
+        default=None,
+        ge=0,
+        le=3000,
+        description="Параллельный гибрид: максимальная 30-минутная мощность электромотора, л.с.",
+    )
 
     @model_validator(mode="after")
     def validate_engine_capacity_for_type(self) -> "CustomsCalcEstimateIn":
         et = (self.engine_type or "").strip().lower()
-        if et == "electric":
+        layout = (self.hybrid_layout or "").strip().lower()
+        if et == "hybrid" and layout not in ("", "parallel", "sequential"):
+            raise ValueError("Для гибрида укажите тип силовой установки: parallel или sequential.")
+        if et == "electric" or (et == "hybrid" and layout == "sequential"):
             return self
         if self.engine_capacity < 50:
-            raise ValueError("Для бензина, дизеля и гибрида укажите объём двигателя не менее 50 см³.")
+            raise ValueError("Для бензина, дизеля и параллельного гибрида укажите объём двигателя не менее 50 см³.")
         return self
 
 
@@ -531,6 +549,17 @@ class CustomsCalcSummary(BaseModel):
     utilization_fee_rub: float = Field(..., description="Утилизационный сбор, ₽")
     payments_rub: float = Field(..., description="Сумма таможенных платежей без стоимости авто, ₽")
     total_rub: float = Field(..., description="Итого: стоимость авто + таможенные платежи, ₽")
+    excise_rub: float | None = Field(default=None, description="Акциз, ₽. Пусто, если он уже внутри единой ставки.")
+    vat_rub: float | None = Field(default=None, description="НДС, ₽. Пусто, если он уже внутри единой ставки.")
+    payment_scheme: str = Field(
+        default="unified",
+        description="aggregate — пошлина, акциз и НДС отдельно; unified — единая ставка физлица; company_split — оценка пошлины юрлица плюс акциз и НДС.",
+    )
+    detail_note: str = Field(default="", description="Как посчитаны мощность и состав платежей.")
+    power_hp_for_fees: int | None = Field(
+        default=None,
+        description="Мощность, от которой посчитаны акциз и утильсбор, л.с.",
+    )
 
 
 class CustomsCalcEstimateOut(BaseModel):

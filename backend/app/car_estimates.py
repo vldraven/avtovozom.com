@@ -50,7 +50,7 @@ def estimate_freshness_key(snap: CbrSnapshot | None) -> str:
         rate_part = ""
     if not date_part and not rate_part:
         return ""
-    return f"{date_part}|{rate_part}"
+    return f"{date_part}|{rate_part}|ev-stp1"
 
 
 def _parse_car_registration_date(s: str | None) -> date | None:
@@ -162,7 +162,7 @@ def tariffs_dict_for_settings(row: CustomsCalcSettings) -> dict[str, Any]:
 
 def get_etc_customs_rubs(
     car: Car, row: CustomsCalcSettings
-) -> tuple[float, float, float] | None:
+) -> tuple[float, float, float, float, float] | None:
     engine_type = car_engine_type_for_calc(car)
     age_group = car_age_group_for_calc(car)
     engine_capacity = normalize_passenger_engine_volume_cc(int(car.engine_volume_cc or 0))
@@ -194,6 +194,8 @@ def get_etc_customs_rubs(
         hit = (
             float(etc.get("Clearance Fee (RUB)") or 0),
             float(etc.get("Duty (RUB)") or 0),
+            float(etc.get("Excise (RUB)") or 0),
+            float(etc.get("VAT (RUB)") or 0),
             float(etc.get("Utilization Fee (RUB)") or 0),
         )
     except Exception:
@@ -225,7 +227,7 @@ def compute_estimated_total_rub(
     rubs = get_etc_customs_rubs(car, row)
     if rubs is None:
         return None
-    clearance, duty, util = rubs
+    clearance, duty, excise, vat, util = rubs
     rub_china = float(rub_china_for_car(car, cbr))
     if extras is None:
         extras = parse_additional_expenses_json(row.additional_expenses_json)
@@ -241,6 +243,8 @@ def compute_estimated_total_rub(
         rub_china
         + clearance
         + duty
+        + excise
+        + vat
         + util
         + export_rub
         + russia_rub

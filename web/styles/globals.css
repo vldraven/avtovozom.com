@@ -9427,6 +9427,10 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
   gap: 0.65rem;
 }
 
+.customs-calc-pair--single {
+  grid-template-columns: 1fr;
+}
+
 .customs-calc-hint {
   display: block;
   margin-top: 0.35rem;
@@ -13155,6 +13159,13 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
   letter-spacing: -0.03em;
 }
 
+.customs-calc-result--ink .customs-calc-result__detail {
+  margin: 0.85rem 0 0;
+  color: rgba(248, 250, 252, 0.78);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
 .customs-calc-result--ink .customs-calc-result__disclaimer {
   color: rgba(248, 250, 252, 0.65);
 }
@@ -13806,9 +13817,16 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
     grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
+  .customs-calc-page .seg-control--cols-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
   .customs-calc-page .seg-control__btn {
+    min-width: 0;
     font-size: 0.75rem;
-    padding: 0.35rem 0.15rem;
+    line-height: 1.15;
+    padding: 0.4rem 0.35rem;
+    white-space: normal;
   }
 
   .customs-calc-mobile-cta {

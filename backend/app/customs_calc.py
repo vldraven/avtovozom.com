@@ -8,7 +8,15 @@ import yaml
 from tks_api_official.calc import CustomsCalculator
 
 from .cbr_rates import get_cbr_official_daily_rates
-from .customs_physical import clearance_fee_rub, compute_etc_individual
+from .customs_physical import (
+    VAT_IMPORT_RATE,
+    clearance_fee_rub,
+    compute_etc_individual,
+    excise_passenger_car_rub,
+    is_aggregate_customs,
+    utilization_company_fee,
+    vat_import_rub,
+)
 from .models import CustomsCalcSettings
 from .schemas import CustomsCalcEstimateIn, CustomsCalcEstimateOut, CustomsCalcEtcContext, CustomsCalcSummary
 
@@ -45,6 +53,8 @@ def _sum_etc_components(row: dict[str, Any]) -> float:
     return (
         float(row.get("Clearance Fee (RUB)") or 0)
         + float(row.get("Duty (RUB)") or 0)
+        + float(row.get("Excise (RUB)") or 0)
+        + float(row.get("VAT (RUB)") or 0)
         + float(row.get("Utilization Fee (RUB)") or row.get("Recycling Fee (RUB)") or 0)
         + float(row.get("Util Fee (RUB)") or 0)
     )
@@ -387,24 +397,35 @@ def run_estimate(
     try:
         calc = CustomsCalculator(cfg_path)
         _patch_calculator_currency_to_cbr(calc)
-        # tks ожидает ненулевой объём; для электро в форме допускается 0 (нет ДВС).
-        tks_capacity = (
-            max(1, int(payload.engine_capacity))
-            if str(payload.engine_type).lower().strip() == "electric"
-            else int(payload.engine_capacity)
-        )
+        et = str(payload.engine_type).lower().strip()
+        layout = (payload.hybrid_layout or "").strip().lower()
+        aggregate = is_aggregate_customs(et, layout)
+        parallel = et == "hybrid" and layout != "sequential"
+        ev_hp = int(payload.electric_power_hp or 0)
+        traction_hp = int(payload.power) + ev_hp if parallel else int(payload.power)
+        # tks ожидает ненулевой объём; у электро и последовательного гибрида рабочего объёма ДВС нет.
+        tks_capacity = max(1, int(payload.engine_capacity)) if aggregate else int(payload.engine_capacity)
+        tariffs_run = tariffs
+        if payload.owner_type == "company" and util_company_json and str(util_company_json).strip():
+            from .customs_util_json import ALLOWED_PP_KEYS_COMPANY, apply_util_json_to_pp
+
+            pp_co = dict(tariffs.get("physical_person") or {})
+            apply_util_json_to_pp(pp_co, util_company_json, allowed=ALLOWED_PP_KEYS_COMPANY)
+            tariffs_run = dict(tariffs)
+            tariffs_run["physical_person"] = pp_co
         calc.set_vehicle_details(
             age=payload.age,
             engine_capacity=tks_capacity,
             engine_type=payload.engine_type,
-            power=payload.power,
+            power=max(1, traction_hp),
             price=payload.price,
             owner_type=payload.owner_type,
             currency=payload.currency,
         )
 
-        if payload.owner_type == "individual":
-            etc, meta = compute_etc_individual(
+        physical_meta: dict[str, Any] | None = None
+        if payload.owner_type == "individual" or aggregate:
+            etc, physical_meta = compute_etc_individual(
                 age=payload.age,
                 engine_type=payload.engine_type,
                 engine_capacity=payload.engine_capacity,
@@ -412,13 +433,14 @@ def run_estimate(
                 price=payload.price,
                 currency=payload.currency,
                 daily=daily,
-                tariffs=tariffs,
+                tariffs=tariffs_run,
+                hybrid_layout=payload.hybrid_layout,
+                electric_power_hp=payload.electric_power_hp,
+                owner_type=payload.owner_type,
             )
-            etc_context = _build_etc_context_physical(payload, etc, meta)
-            note = (
-                "Пошлина — по ЕТТ; оформление — ПП № 1637; утилизация — ПП № 1291: УС = базовая ставка × коэффициент из перечня "
-                "(по объёму и мощности для ДВС; график задаётся в конфиге, по умолчанию актуальные ступени). "
-                "До порога мощности — льготные суммы из конфига."
+            etc_context = _build_etc_context_physical(payload, etc, physical_meta)
+            note = str(physical_meta.get("detail_note") or "") or (
+                "Пошлина — по ЕТТ; оформление — ПП № 1637; утилизация — ПП № 1291."
             )
         else:
             etc = _postprocess_etc(calc.calculate_etc(), calc, payload, tariffs)
@@ -429,18 +451,23 @@ def run_estimate(
             )
 
         ctp = _postprocess_ctp(calc.calculate_ctp(), calc, payload, tariffs)
-        if payload.owner_type == "company" and util_company_json and str(util_company_json).strip():
-            from .customs_physical import utilization_company_fee
+        if (
+            payload.owner_type == "company"
+            and not aggregate
+            and not parallel
+            and util_company_json
+            and str(util_company_json).strip()
+        ):
             from .customs_util_json import ALLOWED_PP_KEYS_COMPANY, apply_util_json_to_pp
 
-            pp_co: dict[str, Any] = {}
-            apply_util_json_to_pp(pp_co, util_company_json, allowed=ALLOWED_PP_KEYS_COMPANY)
-            if pp_co:
+            pp_only: dict[str, Any] = {}
+            apply_util_json_to_pp(pp_only, util_company_json, allowed=ALLOWED_PP_KEYS_COMPANY)
+            if pp_only:
                 fee_u, _k, _m = utilization_company_fee(
                     payload.power,
                     float(payload.engine_capacity),
                     payload.engine_type,
-                    pp_co,
+                    pp_only,
                     age=payload.age,
                 )
                 ctp = dict(ctp)
@@ -451,11 +478,36 @@ def run_estimate(
                     "для юрлиц из админки (УС = база × коэффициент)."
                 )
 
+        if payload.owner_type == "company" and parallel:
+            duty_only = float(ctp.get("Duty (RUB)") or 0)
+            price_rub = float(ctp.get("Price (RUB)") or 0)
+            excise, _rate = excise_passenger_car_rub(traction_hp)
+            vat = vat_import_rub(price_rub, duty_only, excise)
+            fee_u, _k, _m = utilization_company_fee(
+                traction_hp,
+                float(payload.engine_capacity),
+                "hybrid",
+                dict(tariffs_run.get("physical_person") or {}),
+                age=payload.age,
+            )
+            clearance = float(ctp.get("Clearance Fee (RUB)") or 0)
+            ctp = dict(ctp)
+            ctp["Excise (RUB)"] = excise
+            ctp["VAT (RUB)"] = vat
+            ctp["Util Fee (RUB)"] = fee_u
+            ctp["Total Pay (RUB)"] = round(duty_only + excise + vat + clearance + fee_u, 2)
+            note = (
+                f"Параллельный гибрид: пошлина — оценка, акциз и НДС 22% отдельно. "
+                f"Утильсбор по сумме мощностей {int(payload.power)} + {ev_hp} = {traction_hp} л.с., без льготы физлица."
+            )
+
         primary = "etc" if payload.owner_type == "individual" else "ctp"
 
-        if primary == "etc":
+        if physical_meta is not None:
             car_price = float(etc.get("Customs value (RUB)") or 0)
             payments = float(etc.get("Total Pay (RUB)") or 0)
+            scheme = str(physical_meta.get("payment_scheme") or "unified")
+            split = scheme == "aggregate"
             summary = CustomsCalcSummary(
                 car_price_rub=car_price,
                 clearance_fee_rub=float(etc.get("Clearance Fee (RUB)") or 0),
@@ -463,6 +515,32 @@ def run_estimate(
                 utilization_fee_rub=float(etc.get("Utilization Fee (RUB)") or 0),
                 payments_rub=payments,
                 total_rub=car_price + payments,
+                excise_rub=float(etc.get("Excise (RUB)") or 0) if split else None,
+                vat_rub=float(etc.get("VAT (RUB)") or 0) if split else None,
+                payment_scheme=scheme,
+                detail_note=str(physical_meta.get("detail_note") or ""),
+                power_hp_for_fees=physical_meta.get("power_hp_for_fees"),
+            )
+        elif payload.owner_type == "company" and parallel:
+            duty_only = float(ctp.get("Duty (RUB)") or 0)
+            excise = float(ctp.get("Excise (RUB)") or 0)
+            vat = float(ctp.get("VAT (RUB)") or 0)
+            car_price = float(ctp.get("Price (RUB)") or 0)
+            clearance = float(ctp.get("Clearance Fee (RUB)") or 0)
+            util_fee = float(ctp.get("Util Fee (RUB)") or 0)
+            payments = float(ctp.get("Total Pay (RUB)") or 0)
+            summary = CustomsCalcSummary(
+                car_price_rub=car_price,
+                clearance_fee_rub=clearance,
+                duty_rub=duty_only,
+                utilization_fee_rub=util_fee,
+                payments_rub=payments,
+                total_rub=car_price + payments,
+                excise_rub=excise,
+                vat_rub=vat,
+                payment_scheme="company_split",
+                detail_note=note,
+                power_hp_for_fees=traction_hp,
             )
         else:
             duty_only = float(ctp.get("Duty (RUB)") or 0)

@@ -444,7 +444,7 @@ def _build_car_price_breakdown(
     rubs = _get_etc_customs_rubs(car, row)
     if rubs is None:
         return None
-    clearance, duty, util = rubs
+    clearance, duty, excise, vat, util = rubs
 
     extras = parse_additional_expenses_json(row.additional_expenses_json)
     export_raw = extras["export_expenses"]
@@ -475,6 +475,30 @@ def _build_car_price_breakdown(
             label="Таможенная пошлина",
             amount_rub=round(duty, 2),
             description="Расчет по параметрам автомобиля и возрастной группе.",
+        ),
+        *(
+            [
+                CarPriceBreakdownItemOut(
+                    key="excise",
+                    label="Акциз",
+                    amount_rub=round(excise, 2),
+                    description="Ст. 193 НК РФ, по 30-минутной мощности электромотора.",
+                )
+            ]
+            if excise > 0
+            else []
+        ),
+        *(
+            [
+                CarPriceBreakdownItemOut(
+                    key="vat",
+                    label="НДС",
+                    amount_rub=round(vat, 2),
+                    description="22% от таможенной стоимости, пошлины и акциза.",
+                )
+            ]
+            if vat > 0
+            else []
         ),
         CarPriceBreakdownItemOut(
             key="utilization_fee",
