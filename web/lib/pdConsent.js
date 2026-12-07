@@ -1,5 +1,5 @@
 /** Держать в паре с backend/app/pd_consent.py CONSENT_VERSION. */
-export const PD_CONSENT_VERSION = "2026-12-07";
+export const PD_CONSENT_VERSION = "2026-12-07-2";
 
 const GUEST_KEY = "avtovozom_guest_pd_consent_version";
 

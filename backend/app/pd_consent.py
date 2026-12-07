@@ -17,7 +17,7 @@ from .db import get_db
 from .models import PdConsentLog, User
 from .security import decode_access_token
 
-CONSENT_VERSION = "2026-12-07"
+CONSENT_VERSION = "2026-12-07-2"
 
 _oauth = OAuth2PasswordBearer(tokenUrl="/auth/login")
 router = APIRouter(tags=["pd-consents"])
