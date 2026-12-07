@@ -329,16 +329,45 @@ export default function CarDetailView({
 
   const keySpecRows = useMemo(() => {
     if (!car) return [];
-    return [
+    const rows = [
       { label: "Двигатель", value: engineLabel },
       { label: "Мощность", value: powerLabel },
+    ];
+    const power30 =
+      car.electric_power_30min_hp != null && Number(car.electric_power_30min_hp) > 0
+        ? Number(car.electric_power_30min_hp)
+        : null;
+    const layout = String(car.hybrid_layout || "").trim().toLowerCase();
+    const hybridLayoutLabel =
+      layout === "sequential"
+        ? "Последовательный"
+        : layout === "parallel"
+          ? "Параллельный"
+          : "";
+    // Для гибрида показываем пару: 30-мин. мощность + тип установки (чётное число ячеек).
+    if (power30 != null && hybridLayoutLabel) {
+      rows.push(
+        {
+          label: "30-мин. мощность",
+          value: `${power30.toLocaleString("ru-RU")} л.с.`,
+        },
+        { label: "Тип гибрида", value: hybridLayoutLabel }
+      );
+    } else if (power30 != null) {
+      rows.push({
+        label: "30-мин. мощность",
+        value: `${power30.toLocaleString("ru-RU")} л.с.`,
+      });
+    }
+    rows.push(
       { label: "Дата регистрации", value: registrationLabel },
       { label: "Топливо", value: car.fuel_type || "—" },
       { label: "Пробег", value: mileageLabel },
       { label: "Цвет кузова", value: car.body_color_label || "—" },
       { label: "Привод", value: driveDisplay },
-      { label: "КПП", value: transmissionDisplay },
-    ];
+      { label: "КПП", value: transmissionDisplay }
+    );
+    return rows;
   }, [car, engineLabel, powerLabel, registrationLabel, mileageLabel, driveDisplay, transmissionDisplay]);
 
   const hasTrimConfig = Boolean(car?.trim?.sections?.length || car?.trim?.param_sections?.length);

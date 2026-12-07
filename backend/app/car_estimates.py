@@ -28,7 +28,8 @@ except Exception:
     MSK = timezone(timedelta(hours=3))
 
 _ETC_RUBS_CACHE: dict[
-    tuple[int, str, str, int, int, int], tuple[float, float, float]
+    tuple[int, str, str, int, int, int, str, int],
+    tuple[float, float, float, float, float],
 ] = {}
 _ETC_RUBS_LOCK = Lock()
 _ETC_RUBS_CACHE_MAX = 8000
@@ -50,7 +51,7 @@ def estimate_freshness_key(snap: CbrSnapshot | None) -> str:
         rate_part = ""
     if not date_part and not rate_part:
         return ""
-    return f"{date_part}|{rate_part}|ev-stp1"
+    return f"{date_part}|{rate_part}|ev-30min1"
 
 
 def _parse_car_registration_date(s: str | None) -> date | None:
@@ -108,15 +109,61 @@ def car_age_group_for_calc(car: Car) -> str:
     return "over_7"
 
 
-def car_engine_type_for_calc(car: Car) -> str:
-    raw = (car.fuel_type or "").strip().lower()
+def engine_type_from_fuel_type(fuel_type: str | None) -> str:
+    raw = (fuel_type or "").strip().lower()
+    # Гибрид раньше электро: «plug-in hybrid electric» / PHEV не должен стать electric.
+    if any(token in raw for token in ("hybrid", "гиб", "phev", "hev", "增程", "混动")):
+        return "hybrid"
     if any(token in raw for token in ("элект", "electric", "ev", "纯电", "bev")):
         return "electric"
     if "diesel" in raw or "диз" in raw:
         return "diesel"
-    if any(token in raw for token in ("hybrid", "гиб", "phev", "hev", "增程")):
-        return "hybrid"
     return "gasoline"
+
+
+def car_engine_type_for_calc(car: Car) -> str:
+    return engine_type_from_fuel_type(car.fuel_type)
+
+
+def normalize_car_hybrid_layout(raw: str | None) -> str | None:
+    layout = (raw or "").strip().lower()
+    if layout in ("sequential", "parallel"):
+        return layout
+    return None
+
+
+def car_customs_power_inputs(car: Car) -> tuple[int, str | None, int | None] | None:
+    """
+    (power, hybrid_layout, electric_power_hp) для compute_etc_individual.
+
+    Электро / последовательный гибрид: power = 30-мин. мощность электро.
+    Параллельный: power = витринная мощность ДВС, electric_power_hp = 30-мин. электро.
+    Без нужных полей возвращает None — оценку не считаем (не подставляем пик).
+    """
+    engine_type = car_engine_type_for_calc(car)
+    power_30 = getattr(car, "electric_power_30min_hp", None)
+    try:
+        power_30_i = int(power_30) if power_30 is not None else None
+    except (TypeError, ValueError):
+        power_30_i = None
+    if power_30_i is not None and power_30_i <= 0:
+        power_30_i = None
+
+    if engine_type == "electric":
+        if power_30_i is None:
+            return None
+        return power_30_i, None, None
+
+    if engine_type == "hybrid":
+        layout = normalize_car_hybrid_layout(getattr(car, "hybrid_layout", None))
+        if layout is None or power_30_i is None:
+            return None
+        if layout == "sequential":
+            return power_30_i, "sequential", None
+        ice = max(1, int(car.horsepower or 1))
+        return ice, "parallel", power_30_i
+
+    return max(1, int(car.horsepower or 1)), None, None
 
 
 def to_rub(amount: float, currency: str, rub_per_cny: float) -> float:
@@ -164,14 +211,30 @@ def get_etc_customs_rubs(
     car: Car, row: CustomsCalcSettings
 ) -> tuple[float, float, float, float, float] | None:
     engine_type = car_engine_type_for_calc(car)
+    power_inputs = car_customs_power_inputs(car)
+    if power_inputs is None:
+        return None
+    power, hybrid_layout, electric_power_hp = power_inputs
     age_group = car_age_group_for_calc(car)
     engine_capacity = normalize_passenger_engine_volume_cc(int(car.engine_volume_cc or 0))
-    if engine_type != "electric":
+    if engine_type == "electric" or (
+        engine_type == "hybrid" and hybrid_layout == "sequential"
+    ):
+        engine_capacity = max(0, engine_capacity)
+    else:
         engine_capacity = max(50, engine_capacity)
-    power = max(1, int(car.horsepower or 1))
     price_key = int(round(float(car.price_cny) * 100))
     fp = estimate_fingerprint(row)
-    key = (fp, age_group, engine_type, engine_capacity, power, price_key)
+    key = (
+        fp,
+        age_group,
+        engine_type,
+        engine_capacity,
+        power,
+        price_key,
+        hybrid_layout or "",
+        int(electric_power_hp or 0),
+    )
     with _ETC_RUBS_LOCK:
         hit = _ETC_RUBS_CACHE.get(key)
     if hit is not None:
@@ -190,6 +253,8 @@ def get_etc_customs_rubs(
             currency="CNY",
             daily=daily,
             tariffs=tariffs,
+            hybrid_layout=hybrid_layout,
+            electric_power_hp=electric_power_hp,
         )
         hit = (
             float(etc.get("Clearance Fee (RUB)") or 0),

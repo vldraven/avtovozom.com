@@ -212,6 +212,11 @@ class Car(Base):
     mileage_km: Mapped[int | None] = mapped_column(Integer, nullable=True)
     engine_volume_cc: Mapped[int] = mapped_column(Integer)
     horsepower: Mapped[int] = mapped_column(Integer)
+    """Витринная/пиковая мощность для карточки; для таможни EV/гибрида см. electric_power_30min_hp."""
+    electric_power_30min_hp: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    """Максимальная 30-минутная мощность электромотора(ов), л.с. — база акциза/утильсбора для электро и гибридов."""
+    hybrid_layout: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    """sequential | parallel; только для гибридов. Без значения авторасчёт таможни для гибрида не делается."""
     fuel_type: Mapped[str | None] = mapped_column(String(64), nullable=True)
     transmission: Mapped[str | None] = mapped_column(String(64), nullable=True)
     drive_type: Mapped[str | None] = mapped_column(String(64), nullable=True)

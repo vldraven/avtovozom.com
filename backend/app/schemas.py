@@ -120,6 +120,10 @@ class CarOut(BaseModel):
     mileage_km: int | None = None
     engine_volume_cc: int
     horsepower: int
+    electric_power_30min_hp: int | None = None
+    """Максимальная 30-минутная мощность электромотора(ов), л.с. (электро / гибрид)."""
+    hybrid_layout: str | None = None
+    """sequential | parallel; только для гибридов."""
     fuel_type: str | None = None
     transmission: str | None = None
     drive_type: str | None = None
