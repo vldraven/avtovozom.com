@@ -705,6 +705,8 @@ def _car_to_out(
         mileage_km=car.mileage_km,
         engine_volume_cc=normalize_passenger_engine_volume_cc(car.engine_volume_cc),
         horsepower=car.horsepower,
+        electric_power_30min_hp=getattr(car, "electric_power_30min_hp", None),
+        hybrid_layout=getattr(car, "hybrid_layout", None),
         fuel_type=car.fuel_type,
         transmission=_resolve_transmission_out(car, include_trim=include_trim),
         drive_type=getattr(car, "drive_type", None),
@@ -1104,6 +1106,16 @@ def startup() -> None:
         conn.execute(
             text(
                 "ALTER TABLE cars ADD COLUMN IF NOT EXISTS estimated_total_rub DOUBLE PRECISION"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE cars ADD COLUMN IF NOT EXISTS electric_power_30min_hp INTEGER"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE cars ADD COLUMN IF NOT EXISTS hybrid_layout VARCHAR(32)"
             )
         )
         conn.execute(
@@ -3211,6 +3223,43 @@ def _optional_mileage(mileage_km_raw: str | None) -> int | None:
         ) from None
 
 
+def _optional_positive_int_form(raw: str | None, *, field: str) -> int | None:
+    if raw is None:
+        return None
+    s = str(raw).strip()
+    if not s:
+        return None
+    try:
+        value = int(s)
+    except ValueError:
+        raise HTTPException(
+            status_code=400, detail=f"{field} must be an integer"
+        ) from None
+    if value <= 0:
+        return None
+    return value
+
+
+def _normalize_ev_hybrid_form_fields(
+    fuel_type: str | None,
+    electric_power_30min_hp: str | None,
+    hybrid_layout: str | None,
+) -> tuple[int | None, str | None]:
+    """Очищает поля таможни EV/гибрида, если топливо не требует их."""
+    from .car_estimates import engine_type_from_fuel_type, normalize_car_hybrid_layout
+
+    engine = engine_type_from_fuel_type((fuel_type or "").strip() or None)
+    power_30 = _optional_positive_int_form(
+        electric_power_30min_hp, field="electric_power_30min_hp"
+    )
+    layout = normalize_car_hybrid_layout(hybrid_layout)
+    if engine == "electric":
+        return power_30, None
+    if engine == "hybrid":
+        return power_30, layout
+    return None, None
+
+
 def _validated_body_color_slug_form(raw: str | None) -> str | None:
     if raw is None:
         return None
@@ -3329,6 +3378,8 @@ async def _update_car_from_multipart(
     engine_volume_cc: int,
     horsepower: int,
     fuel_type: str | None,
+    electric_power_30min_hp: str | None = None,
+    hybrid_layout: str | None = None,
     transmission: str | None,
     drive_type: str | None,
     location_city: str | None,
@@ -3378,7 +3429,13 @@ async def _update_car_from_multipart(
     car.mileage_km = _optional_mileage(mileage_km)
     car.engine_volume_cc = engine_volume_cc
     car.horsepower = horsepower
-    car.fuel_type = (fuel_type or "").strip() or None
+    fuel_clean = (fuel_type or "").strip() or None
+    car.fuel_type = fuel_clean
+    power_30, layout = _normalize_ev_hybrid_form_fields(
+        fuel_clean, electric_power_30min_hp, hybrid_layout
+    )
+    car.electric_power_30min_hp = power_30
+    car.hybrid_layout = layout
     car.transmission = normalize_transmission_ru(transmission)
     car.drive_type = (drive_type or "").strip() or None
     car.location_city = (location_city or "").strip() or None
@@ -3940,6 +3997,8 @@ async def staff_create_car(
     engine_volume_cc: int = Form(),
     horsepower: int = Form(),
     fuel_type: str | None = Form(None),
+    electric_power_30min_hp: str | None = Form(None),
+    hybrid_layout: str | None = Form(None),
     transmission: str | None = Form(None),
     drive_type: str | None = Form(None),
     location_city: str | None = Form(None),
@@ -3983,6 +4042,10 @@ async def staff_create_car(
     ):
         listing_id = f"manual-{uuid.uuid4().hex}"
 
+    fuel_clean = (fuel_type or "").strip() or None
+    power_30, layout = _normalize_ev_hybrid_form_fields(
+        fuel_clean, electric_power_30min_hp, hybrid_layout
+    )
     car = Car(
         source="manual",
         source_listing_id=listing_id,
@@ -3996,7 +4059,9 @@ async def staff_create_car(
         mileage_km=_optional_mileage(mileage_km),
         engine_volume_cc=engine_volume_cc,
         horsepower=horsepower,
-        fuel_type=(fuel_type or "").strip() or None,
+        fuel_type=fuel_clean,
+        electric_power_30min_hp=power_30,
+        hybrid_layout=layout,
         transmission=(transmission or "").strip() or None,
         drive_type=(drive_type or "").strip() or None,
         location_city=(location_city or "").strip() or None,
@@ -4100,6 +4165,8 @@ async def staff_update_own_car(
     engine_volume_cc: int = Form(),
     horsepower: int = Form(),
     fuel_type: str | None = Form(None),
+    electric_power_30min_hp: str | None = Form(None),
+    hybrid_layout: str | None = Form(None),
     transmission: str | None = Form(None),
     drive_type: str | None = Form(None),
     location_city: str | None = Form(None),
@@ -4151,6 +4218,8 @@ async def staff_update_own_car(
         engine_volume_cc=engine_volume_cc,
         horsepower=horsepower,
         fuel_type=fuel_type,
+        electric_power_30min_hp=electric_power_30min_hp,
+        hybrid_layout=hybrid_layout,
         transmission=transmission,
         drive_type=drive_type,
         location_city=location_city,
@@ -5285,6 +5354,8 @@ async def admin_update_car(
     engine_volume_cc: int = Form(),
     horsepower: int = Form(),
     fuel_type: str | None = Form(None),
+    electric_power_30min_hp: str | None = Form(None),
+    hybrid_layout: str | None = Form(None),
     transmission: str | None = Form(None),
     drive_type: str | None = Form(None),
     location_city: str | None = Form(None),
@@ -5332,6 +5403,8 @@ async def admin_update_car(
         engine_volume_cc=engine_volume_cc,
         horsepower=horsepower,
         fuel_type=fuel_type,
+        electric_power_30min_hp=electric_power_30min_hp,
+        hybrid_layout=hybrid_layout,
         transmission=transmission,
         drive_type=drive_type,
         location_city=location_city,

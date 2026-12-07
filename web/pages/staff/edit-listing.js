@@ -7,7 +7,13 @@ import SiteSelectDropdown from "../../components/SiteSelectDropdown";
 import { clearToken, getStoredToken } from "../../lib/auth";
 import { publicCarHref } from "../../lib/carRoutes";
 import { mediaSrc } from "../../lib/media";
-import { fuelTypeSelectOptions, normalizeFuelTypeValue } from "../../lib/fuelTypes";
+import {
+  fuelTypeSelectOptions,
+  normalizeFuelTypeValue,
+  needsElectricPower30min,
+  needsHybridLayout,
+  HYBRID_LAYOUT_OPTIONS,
+} from "../../lib/fuelTypes";
 import { driveTypeSelectOptions, normalizeDriveTypeValue } from "../../lib/driveTypes";
 import { canCreateListings, isAdminRole } from "../../lib/roles";
 import SiteHeader from "../../components/SiteHeader";
@@ -67,6 +73,8 @@ export default function StaffEditListingPage() {
   const [mileageKm, setMileageKm] = useState("");
   const [engineCc, setEngineCc] = useState("");
   const [horsepower, setHorsepower] = useState("");
+  const [electricPower30minHp, setElectricPower30minHp] = useState("");
+  const [hybridLayout, setHybridLayout] = useState("");
   const [fuelType, setFuelType] = useState("");
   const [transmission, setTransmission] = useState("");
   const [driveType, setDriveType] = useState("");
@@ -161,6 +169,15 @@ export default function StaffEditListingPage() {
       setMileageKm(c.mileage_km != null ? String(c.mileage_km) : "");
       setEngineCc(String(c.engine_volume_cc ?? ""));
       setHorsepower(String(c.horsepower ?? ""));
+      setElectricPower30minHp(
+        c.electric_power_30min_hp != null && Number(c.electric_power_30min_hp) > 0
+          ? String(c.electric_power_30min_hp)
+          : ""
+      );
+      const rawLayout = String(c.hybrid_layout || "").trim().toLowerCase();
+      setHybridLayout(
+        rawLayout === "sequential" || rawLayout === "parallel" ? rawLayout : ""
+      );
       const rawFuel = c.fuel_type || "";
       setFuelType(normalizeFuelTypeValue(rawFuel) || rawFuel);
       setTransmission(c.transmission || "");
@@ -357,6 +374,14 @@ export default function StaffEditListingPage() {
     fd.append("engine_volume_cc", engineCc);
     fd.append("horsepower", horsepower);
     fd.append("fuel_type", fuelType);
+    fd.append(
+      "electric_power_30min_hp",
+      needsElectricPower30min(fuelType) ? electricPower30minHp : ""
+    );
+    fd.append(
+      "hybrid_layout",
+      needsHybridLayout(fuelType) ? hybridLayout : ""
+    );
     fd.append("transmission", transmission);
     fd.append("drive_type", driveType);
     fd.append("location_city", city);
@@ -660,7 +685,7 @@ export default function StaffEditListingPage() {
                   />
                 </label>
                 <label className="muted" style={{ display: "grid", gap: 4 }}>
-                  Л.с.
+                  Мощность (витрина), л.с.
                   <input
                     className="input"
                     type="number"
@@ -676,7 +701,11 @@ export default function StaffEditListingPage() {
                   label="Топливо"
                   placeholder="— не указано —"
                   value={fuelType}
-                  onChange={setFuelType}
+                  onChange={(v) => {
+                    setFuelType(v);
+                    if (!needsHybridLayout(v)) setHybridLayout("");
+                    if (!needsElectricPower30min(v)) setElectricPower30minHp("");
+                  }}
                   options={fuelTypeSelectOptions(fuelType)}
                 />
                 <label className="muted" style={{ display: "grid", gap: 4 }}>
@@ -689,6 +718,43 @@ export default function StaffEditListingPage() {
                   />
                 </label>
               </div>
+              {needsElectricPower30min(fuelType) ? (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: needsHybridLayout(fuelType) ? "1fr 1fr" : "1fr",
+                    gap: 12,
+                    alignItems: "start",
+                  }}
+                >
+                  <label className="muted" style={{ display: "grid", gap: 4 }}>
+                    Макс. 30-мин. мощность, л.с.
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={electricPower30minHp}
+                      onChange={(e) => setElectricPower30minHp(e.target.value)}
+                      placeholder="для таможни EV/гибрид"
+                    />
+                  </label>
+                  {needsHybridLayout(fuelType) ? (
+                    <label className="muted" style={{ display: "grid", gap: 4 }}>
+                      Тип гибридной установки
+                      <SiteSelectDropdown
+                        className="site-dropdown--block"
+                        placeholder="— выберите —"
+                        value={hybridLayout}
+                        onChange={setHybridLayout}
+                        options={[
+                          { value: "", label: "— выберите —" },
+                          ...HYBRID_LAYOUT_OPTIONS,
+                        ]}
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
               <SiteSelectDropdown
                 className="site-dropdown--block"
                 label="Привод"

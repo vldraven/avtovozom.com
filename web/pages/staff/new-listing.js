@@ -6,7 +6,12 @@ import HeaderProfileLink from "../../components/HeaderProfileLink";
 import SiteSelectDropdown from "../../components/SiteSelectDropdown";
 import { clearToken, getStoredToken } from "../../lib/auth";
 import { publicCarHref } from "../../lib/carRoutes";
-import { fuelTypeSelectOptions } from "../../lib/fuelTypes";
+import {
+  fuelTypeSelectOptions,
+  needsElectricPower30min,
+  needsHybridLayout,
+  HYBRID_LAYOUT_OPTIONS,
+} from "../../lib/fuelTypes";
 import { driveTypeSelectOptions } from "../../lib/driveTypes";
 import { canCreateListings, isAdminRole } from "../../lib/roles";
 import SiteHeader from "../../components/SiteHeader";
@@ -29,6 +34,8 @@ export default function StaffNewListingPage() {
   const [mileageKm, setMileageKm] = useState("");
   const [engineCc, setEngineCc] = useState("");
   const [horsepower, setHorsepower] = useState("");
+  const [electricPower30minHp, setElectricPower30minHp] = useState("");
+  const [hybridLayout, setHybridLayout] = useState("");
   const [fuelType, setFuelType] = useState("");
   const [transmission, setTransmission] = useState("");
   const [driveType, setDriveType] = useState("");
@@ -242,6 +249,14 @@ export default function StaffNewListingPage() {
     fd.append("engine_volume_cc", engineCc);
     fd.append("horsepower", horsepower);
     fd.append("fuel_type", fuelType);
+    fd.append(
+      "electric_power_30min_hp",
+      needsElectricPower30min(fuelType) ? electricPower30minHp : ""
+    );
+    fd.append(
+      "hybrid_layout",
+      needsHybridLayout(fuelType) ? hybridLayout : ""
+    );
     fd.append("transmission", transmission);
     fd.append("drive_type", driveType);
     fd.append("location_city", city);
@@ -489,7 +504,7 @@ export default function StaffNewListingPage() {
                   />
                 </label>
                 <label className="muted" style={{ display: "grid", gap: 4 }}>
-                  Л.с.
+                  Мощность (витрина), л.с.
                   <input
                     className="input"
                     type="number"
@@ -505,7 +520,11 @@ export default function StaffNewListingPage() {
                   label="Топливо"
                   placeholder="— не указано —"
                   value={fuelType}
-                  onChange={setFuelType}
+                  onChange={(v) => {
+                    setFuelType(v);
+                    if (!needsHybridLayout(v)) setHybridLayout("");
+                    if (!needsElectricPower30min(v)) setElectricPower30minHp("");
+                  }}
                   options={fuelTypeSelectOptions(fuelType)}
                 />
                 <label className="muted" style={{ display: "grid", gap: 4 }}>
@@ -518,6 +537,43 @@ export default function StaffNewListingPage() {
                   />
                 </label>
               </div>
+              {needsElectricPower30min(fuelType) ? (
+                <div
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: needsHybridLayout(fuelType) ? "1fr 1fr" : "1fr",
+                    gap: 12,
+                    alignItems: "start",
+                  }}
+                >
+                  <label className="muted" style={{ display: "grid", gap: 4 }}>
+                    Макс. 30-мин. мощность, л.с.
+                    <input
+                      className="input"
+                      type="number"
+                      min={1}
+                      value={electricPower30minHp}
+                      onChange={(e) => setElectricPower30minHp(e.target.value)}
+                      placeholder="для таможни EV/гибрид"
+                    />
+                  </label>
+                  {needsHybridLayout(fuelType) ? (
+                    <label className="muted" style={{ display: "grid", gap: 4 }}>
+                      Тип гибридной установки
+                      <SiteSelectDropdown
+                        className="site-dropdown--block"
+                        placeholder="— выберите —"
+                        value={hybridLayout}
+                        onChange={setHybridLayout}
+                        options={[
+                          { value: "", label: "— выберите —" },
+                          ...HYBRID_LAYOUT_OPTIONS,
+                        ]}
+                      />
+                    </label>
+                  ) : null}
+                </div>
+              ) : null}
               <SiteSelectDropdown
                 className="site-dropdown--block"
                 label="Привод"

@@ -6,6 +6,22 @@ export const FUEL_TYPE_OPTIONS = [
   { value: "электро", label: "Электро" },
 ];
 
+/** Тип гибридной установки для таможни (только при fuel_type=гибрид). */
+export const HYBRID_LAYOUT_OPTIONS = [
+  { value: "sequential", label: "Последовательный (EREV / 增程)" },
+  { value: "parallel", label: "Параллельный (ДВС + электро на колёса)" },
+];
+
+export function needsElectricPower30min(fuelType) {
+  const v = String(fuelType || "").trim().toLowerCase();
+  return v === "электро" || v === "гибрид" || v.includes("элект") || v.includes("гиб");
+}
+
+export function needsHybridLayout(fuelType) {
+  const v = String(fuelType || "").trim().toLowerCase();
+  return v === "гибрид" || v.includes("гиб") || v.includes("hybrid") || v.includes("增程");
+}
+
 const FUEL_ALIASES = [
   { keys: ["бензин", "gasoline", "petrol", "汽油", "gas"], value: "бензин" },
   { keys: ["дизель", "diesel", "柴油"], value: "дизель" },

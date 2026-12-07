@@ -216,6 +216,8 @@ def main() -> None:
                     mileage_km=c.mileage_km,
                     engine_volume_cc=c.engine_volume_cc,
                     horsepower=c.horsepower,
+                    electric_power_30min_hp=getattr(c, "electric_power_30min_hp", None),
+                    hybrid_layout=getattr(c, "hybrid_layout", None),
                     fuel_type=c.fuel_type,
                     transmission=c.transmission,
                     location_city=c.location_city,
