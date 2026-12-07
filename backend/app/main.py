@@ -705,6 +705,7 @@ def _car_to_out(
         mileage_km=car.mileage_km,
         engine_volume_cc=normalize_passenger_engine_volume_cc(car.engine_volume_cc),
         horsepower=car.horsepower,
+        ice_power_hp=getattr(car, "ice_power_hp", None),
         electric_power_30min_hp=getattr(car, "electric_power_30min_hp", None),
         hybrid_layout=getattr(car, "hybrid_layout", None),
         fuel_type=car.fuel_type,
@@ -1111,6 +1112,11 @@ def startup() -> None:
         conn.execute(
             text(
                 "ALTER TABLE cars ADD COLUMN IF NOT EXISTS electric_power_30min_hp INTEGER"
+            )
+        )
+        conn.execute(
+            text(
+                "ALTER TABLE cars ADD COLUMN IF NOT EXISTS ice_power_hp INTEGER"
             )
         )
         conn.execute(
@@ -3244,8 +3250,12 @@ def _normalize_ev_hybrid_form_fields(
     fuel_type: str | None,
     electric_power_30min_hp: str | None,
     hybrid_layout: str | None,
-) -> tuple[int | None, str | None]:
-    """Очищает поля таможни EV/гибрида, если топливо не требует их."""
+    ice_power_hp: str | None = None,
+) -> tuple[int | None, str | None, int | None]:
+    """Очищает поля таможни EV/гибрида, если топливо не требует их.
+
+    Returns: (electric_power_30min_hp, hybrid_layout, ice_power_hp).
+    """
     from .car_estimates import engine_type_from_fuel_type, normalize_car_hybrid_layout
 
     engine = engine_type_from_fuel_type((fuel_type or "").strip() or None)
@@ -3253,11 +3263,13 @@ def _normalize_ev_hybrid_form_fields(
         electric_power_30min_hp, field="electric_power_30min_hp"
     )
     layout = normalize_car_hybrid_layout(hybrid_layout)
+    ice = _optional_positive_int_form(ice_power_hp, field="ice_power_hp")
     if engine == "electric":
-        return power_30, None
+        return power_30, None, None
     if engine == "hybrid":
-        return power_30, layout
-    return None, None
+        # Мощность ДВС нужна только параллельной схеме.
+        return power_30, layout, ice if layout == "parallel" else None
+    return None, None, None
 
 
 def _validated_body_color_slug_form(raw: str | None) -> str | None:
@@ -3380,6 +3392,7 @@ async def _update_car_from_multipart(
     fuel_type: str | None,
     electric_power_30min_hp: str | None = None,
     hybrid_layout: str | None = None,
+    ice_power_hp: str | None = None,
     transmission: str | None,
     drive_type: str | None,
     location_city: str | None,
@@ -3431,11 +3444,12 @@ async def _update_car_from_multipart(
     car.horsepower = horsepower
     fuel_clean = (fuel_type or "").strip() or None
     car.fuel_type = fuel_clean
-    power_30, layout = _normalize_ev_hybrid_form_fields(
-        fuel_clean, electric_power_30min_hp, hybrid_layout
+    power_30, layout, ice = _normalize_ev_hybrid_form_fields(
+        fuel_clean, electric_power_30min_hp, hybrid_layout, ice_power_hp
     )
     car.electric_power_30min_hp = power_30
     car.hybrid_layout = layout
+    car.ice_power_hp = ice
     car.transmission = normalize_transmission_ru(transmission)
     car.drive_type = (drive_type or "").strip() or None
     car.location_city = (location_city or "").strip() or None
@@ -3999,6 +4013,7 @@ async def staff_create_car(
     fuel_type: str | None = Form(None),
     electric_power_30min_hp: str | None = Form(None),
     hybrid_layout: str | None = Form(None),
+    ice_power_hp: str | None = Form(None),
     transmission: str | None = Form(None),
     drive_type: str | None = Form(None),
     location_city: str | None = Form(None),
@@ -4043,8 +4058,8 @@ async def staff_create_car(
         listing_id = f"manual-{uuid.uuid4().hex}"
 
     fuel_clean = (fuel_type or "").strip() or None
-    power_30, layout = _normalize_ev_hybrid_form_fields(
-        fuel_clean, electric_power_30min_hp, hybrid_layout
+    power_30, layout, ice = _normalize_ev_hybrid_form_fields(
+        fuel_clean, electric_power_30min_hp, hybrid_layout, ice_power_hp
     )
     car = Car(
         source="manual",
@@ -4060,6 +4075,7 @@ async def staff_create_car(
         engine_volume_cc=engine_volume_cc,
         horsepower=horsepower,
         fuel_type=fuel_clean,
+        ice_power_hp=ice,
         electric_power_30min_hp=power_30,
         hybrid_layout=layout,
         transmission=(transmission or "").strip() or None,
@@ -4167,6 +4183,7 @@ async def staff_update_own_car(
     fuel_type: str | None = Form(None),
     electric_power_30min_hp: str | None = Form(None),
     hybrid_layout: str | None = Form(None),
+    ice_power_hp: str | None = Form(None),
     transmission: str | None = Form(None),
     drive_type: str | None = Form(None),
     location_city: str | None = Form(None),
@@ -4220,6 +4237,7 @@ async def staff_update_own_car(
         fuel_type=fuel_type,
         electric_power_30min_hp=electric_power_30min_hp,
         hybrid_layout=hybrid_layout,
+        ice_power_hp=ice_power_hp,
         transmission=transmission,
         drive_type=drive_type,
         location_city=location_city,
@@ -5356,6 +5374,7 @@ async def admin_update_car(
     fuel_type: str | None = Form(None),
     electric_power_30min_hp: str | None = Form(None),
     hybrid_layout: str | None = Form(None),
+    ice_power_hp: str | None = Form(None),
     transmission: str | None = Form(None),
     drive_type: str | None = Form(None),
     location_city: str | None = Form(None),
@@ -5405,6 +5424,7 @@ async def admin_update_car(
         fuel_type=fuel_type,
         electric_power_30min_hp=electric_power_30min_hp,
         hybrid_layout=hybrid_layout,
+        ice_power_hp=ice_power_hp,
         transmission=transmission,
         drive_type=drive_type,
         location_city=location_city,

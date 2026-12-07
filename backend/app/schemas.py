@@ -120,6 +120,8 @@ class CarOut(BaseModel):
     mileage_km: int | None = None
     engine_volume_cc: int
     horsepower: int
+    ice_power_hp: int | None = None
+    """Мощность ДВС, л.с. (параллельный гибрид)."""
     electric_power_30min_hp: int | None = None
     """Максимальная 30-минутная мощность электромотора(ов), л.с. (электро / гибрид)."""
     hybrid_layout: str | None = None

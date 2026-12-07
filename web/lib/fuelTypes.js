@@ -22,6 +22,11 @@ export function needsHybridLayout(fuelType) {
   return v === "гибрид" || v.includes("гиб") || v.includes("hybrid") || v.includes("增程");
 }
 
+/** Мощность ДВС нужна только для параллельного гибрида. */
+export function needsIcePower(fuelType, hybridLayout) {
+  return needsHybridLayout(fuelType) && String(hybridLayout || "").trim().toLowerCase() === "parallel";
+}
+
 const FUEL_ALIASES = [
   { keys: ["бензин", "gasoline", "petrol", "汽油", "gas"], value: "бензин" },
   { keys: ["дизель", "diesel", "柴油"], value: "дизель" },

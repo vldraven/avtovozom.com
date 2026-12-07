@@ -51,7 +51,7 @@ def estimate_freshness_key(snap: CbrSnapshot | None) -> str:
         rate_part = ""
     if not date_part and not rate_part:
         return ""
-    return f"{date_part}|{rate_part}|ev-30min1"
+    return f"{date_part}|{rate_part}|ev-ice1"
 
 
 def _parse_car_registration_date(s: str | None) -> date | None:
@@ -132,22 +132,27 @@ def normalize_car_hybrid_layout(raw: str | None) -> str | None:
     return None
 
 
+def _positive_int_attr(car: Car, attr: str) -> int | None:
+    raw = getattr(car, attr, None)
+    try:
+        value = int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+    if value is None or value <= 0:
+        return None
+    return value
+
+
 def car_customs_power_inputs(car: Car) -> tuple[int, str | None, int | None] | None:
     """
     (power, hybrid_layout, electric_power_hp) для compute_etc_individual.
 
     Электро / последовательный гибрид: power = 30-мин. мощность электро.
-    Параллельный: power = витринная мощность ДВС, electric_power_hp = 30-мин. электро.
-    Без нужных полей возвращает None — оценку не считаем (не подставляем пик).
+    Параллельный: power = ice_power_hp (ДВС), electric_power_hp = 30-мин. электро.
+    Без нужных полей возвращает None — оценку не считаем (не подставляем витринный пик).
     """
     engine_type = car_engine_type_for_calc(car)
-    power_30 = getattr(car, "electric_power_30min_hp", None)
-    try:
-        power_30_i = int(power_30) if power_30 is not None else None
-    except (TypeError, ValueError):
-        power_30_i = None
-    if power_30_i is not None and power_30_i <= 0:
-        power_30_i = None
+    power_30_i = _positive_int_attr(car, "electric_power_30min_hp")
 
     if engine_type == "electric":
         if power_30_i is None:
@@ -160,7 +165,9 @@ def car_customs_power_inputs(car: Car) -> tuple[int, str | None, int | None] | N
             return None
         if layout == "sequential":
             return power_30_i, "sequential", None
-        ice = max(1, int(car.horsepower or 1))
+        ice = _positive_int_attr(car, "ice_power_hp")
+        if ice is None:
+            return None
         return ice, "parallel", power_30_i
 
     return max(1, int(car.horsepower or 1)), None, None
