@@ -14,6 +14,6 @@ Validation: `python -m unittest discover -s backend/tests -p test_garage.py -v`.
 
 ## Deployment
 
-Do not run the repository's current blanket `rsync --delete` production workflow for this feature. A release must preserve production source originals, `.env`, media, private garage files, signing/configuration, database and backups. Compare the exact changed production files against the expected base revision before replacing them, preserve a versioned source backup, and restart only the backend after adding its persistent private volume.
+The production workflow has a manual `garage-prepare` mode that builds a layer over the exact running backend image and leaves the running service untouched. `garage-activate` restarts only the backend with that layer and a persistent private volume. The running `main.py` and `schemas.py` must match the expected base hashes. An existing differing garage module stops the release. Original source files, `.env`, media, database, parser, web service and old images remain intact. A failed health/OpenAPI check restores the previous image. The broad deletion flag was also removed from the existing full synchronization paths.
 
 The current application can use the existing catalogue/chat/request endpoints immediately. The new garage functions require this server module to be deployed. Keep this distinction explicit in release notes. No production customer records or test messages should be created as part of the isolated contract tests.

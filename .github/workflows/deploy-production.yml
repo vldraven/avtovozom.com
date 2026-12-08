@@ -8,6 +8,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      scope:
+        description: Release scope
+        type: choice
+        default: garage-prepare
+        options: [garage-prepare, garage-activate, full]
 
 concurrency:
   group: deploy-production
@@ -15,6 +21,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name != 'workflow_dispatch' || inputs.scope == 'full'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -54,7 +61,6 @@ jobs:
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "mkdir -p '${DEPLOY_PATH}/backups' && docker exec avtovozom_postgres sh -c 'pg_dump -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -t search_profiles --data-only --column-inserts' > '${DEPLOY_PATH}/backups/search_profiles-${STAMP}.sql' || echo '::warning::Не удалось снять search_profiles'"
           rsync -avz -e "$RSYNC_RSH" \
-            --delete \
             --exclude '.git/' \
             --exclude 'node_modules/' \
             --exclude 'web/.next/' \
@@ -74,3 +80,52 @@ jobs:
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
             "${DEPLOY_USER}@${DEPLOY_HOST}" \
             "chmod +x '${DEPLOY_PATH}/scripts/prod-fix-caddy.sh' && bash '${DEPLOY_PATH}/scripts/prod-fix-caddy.sh' '${DEPLOY_PATH}'"
+
+  customer-garage:
+    if: github.event_name == 'workflow_dispatch' && startsWith(inputs.scope, 'garage-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Prepare exact backend patch
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/garage-packet"
+          cp deploy/customer-garage/Dockerfile "$RUNNER_TEMP/garage-packet/"
+          cp scripts/customer-garage-release.py "$RUNNER_TEMP/garage-packet/"
+          cp backend/app/{main.py,schemas.py,garage.py} "$RUNNER_TEMP/garage-packet/"
+          python3 - <<'PY'
+          import hashlib,json,os,subprocess
+          from pathlib import Path
+          folder=Path(os.environ['RUNNER_TEMP'])/'garage-packet'
+          base=subprocess.check_output(['git','rev-parse','c8fbd66']).decode().strip()
+          old={name:hashlib.sha256(subprocess.check_output(['git','show',base+':backend/app/'+name])).hexdigest() for name in ['main.py','schemas.py']}
+          new={name:hashlib.sha256((folder/name).read_bytes()).hexdigest() for name in ['main.py','schemas.py','garage.py']}
+          (folder/'manifest.json').write_text(json.dumps({'commit':os.environ['GITHUB_SHA'],'baseCommit':base,'base':old,'new':new},indent=2))
+          PY
+      - name: Preserve sources and prepare or activate backend image
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          RELEASE_SCOPE: ${{ inputs.scope }}
+        run: |
+          set -euo pipefail
+          test -n "${DEPLOY_HOST:-}" && test -n "${DEPLOY_USER:-}" && test -n "${DEPLOY_PATH:-}" && test -n "${SSH_KEY:-}"
+          [[ "$DEPLOY_PATH" =~ ^/[A-Za-z0-9_./-]+$ ]] || exit 1
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$SSH_KEY" | tr -d '\r' > ~/.ssh/garage_deploy_key
+          chmod 600 ~/.ssh/garage_deploy_key
+          grep -qE 'BEGIN (OPENSSH|EC|RSA) PRIVATE KEY' ~/.ssh/garage_deploy_key
+          ssh-keyscan -H "$DEPLOY_HOST" >> ~/.ssh/known_hosts 2>/dev/null
+          RELEASE="${DEPLOY_PATH}/.releases/garage/${GITHUB_SHA}"
+          PHASE=prepare
+          if [ "$RELEASE_SCOPE" = garage-activate ]; then PHASE=activate; fi
+          SSH=(ssh -i ~/.ssh/garage_deploy_key -o BatchMode=yes -o ConnectTimeout=20 -o StrictHostKeyChecking=yes)
+          "${SSH[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "mkdir -p '$RELEASE'"
+          rsync -az -e 'ssh -i ~/.ssh/garage_deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes' "$RUNNER_TEMP/garage-packet/" "${DEPLOY_USER}@${DEPLOY_HOST}:${RELEASE}/"
+          "${SSH[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "python3 '$RELEASE/customer-garage-release.py' --project '$DEPLOY_PATH' --phase '$PHASE'"

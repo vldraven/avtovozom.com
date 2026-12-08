@@ -8,7 +8,7 @@
 #   ./scripts/deploy-to-prod.sh
 #
 # По умолчанию отказывается, если дерево грязное или HEAD ≠ origin/main
-# (иначе rsync --delete затирает прод-only hotfix из другого чата).
+# Проверка защищает прод от обновления устаревшей или незакоммиченной копией.
 # Аварийный обход: DEPLOY_FORCE=1
 
 set -euo pipefail
@@ -24,7 +24,7 @@ if [[ "${DEPLOY_FORCE:-}" != "1" ]]; then
   git fetch origin main >/dev/null 2>&1 || true
   if [[ -n "$(git status --porcelain)" ]]; then
     echo "Отказ: грязное git-дерево. Закоммитьте изменения и влейте в main, затем деплойте."
-    echo "Иначе rsync --delete сотрёт на проде то, чего нет в этой папке."
+    echo "Сначала сохраните и проверьте исходники для выпуска."
     echo "Аварийный обход: DEPLOY_FORCE=1 $0"
     exit 1
   fi
@@ -50,7 +50,6 @@ EOF
 
 echo "==> rsync → ${TARGET}"
 rsync -avz \
-  --delete \
   --exclude '.git/' \
   --exclude 'node_modules/' \
   --exclude 'web/.next/' \
