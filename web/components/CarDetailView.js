@@ -337,21 +337,30 @@ export default function CarDetailView({
       car.electric_power_30min_hp != null && Number(car.electric_power_30min_hp) > 0
         ? Number(car.electric_power_30min_hp)
         : null;
+    const icePower =
+      car.ice_power_hp != null && Number(car.ice_power_hp) > 0
+        ? Number(car.ice_power_hp)
+        : null;
     const layout = String(car.hybrid_layout || "").trim().toLowerCase();
-    const hybridLayoutLabel =
-      layout === "sequential"
-        ? "Последовательный"
-        : layout === "parallel"
-          ? "Параллельный"
-          : "";
-    // Для гибрида показываем пару: 30-мин. мощность + тип установки (чётное число ячеек).
-    if (power30 != null && hybridLayoutLabel) {
+    // Пары ячеек, чтобы сетка 2×N оставалась без пустых клеток.
+    if (layout === "parallel" && icePower != null && power30 != null) {
+      rows.push(
+        {
+          label: "Мощность ДВС",
+          value: `${icePower.toLocaleString("ru-RU")} л.с.`,
+        },
+        {
+          label: "30-мин. мощность",
+          value: `${power30.toLocaleString("ru-RU")} л.с.`,
+        }
+      );
+    } else if (layout === "sequential" && power30 != null) {
       rows.push(
         {
           label: "30-мин. мощность",
           value: `${power30.toLocaleString("ru-RU")} л.с.`,
         },
-        { label: "Тип гибрида", value: hybridLayoutLabel }
+        { label: "Тип гибрида", value: "Последовательный" }
       );
     } else if (power30 != null) {
       rows.push({

@@ -1,4 +1,4 @@
-"""Поля 30-мин. мощности и hybrid_layout для авторасчёта карточки."""
+"""Поля 30-мин. мощности, ice_power_hp и hybrid_layout для авторасчёта карточки."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ def _car(**kwargs):
     base = {
         "fuel_type": "бензин",
         "horsepower": 150,
+        "ice_power_hp": None,
         "electric_power_30min_hp": None,
         "hybrid_layout": None,
     }
@@ -61,18 +62,32 @@ class TestCarCustomsPowerInputs(unittest.TestCase):
             car_customs_power_inputs(
                 _car(
                     fuel_type="гибрид",
-                    horsepower=150,
+                    horsepower=258,
                     electric_power_30min_hp=100,
                     hybrid_layout="sequential",
                 )
             ),
             (100, "sequential", None),
         )
+
+    def test_parallel_uses_ice_power_not_showcase(self) -> None:
+        self.assertIsNone(
+            car_customs_power_inputs(
+                _car(
+                    fuel_type="гибрид",
+                    horsepower=258,
+                    ice_power_hp=None,
+                    electric_power_30min_hp=70,
+                    hybrid_layout="parallel",
+                )
+            )
+        )
         self.assertEqual(
             car_customs_power_inputs(
                 _car(
                     fuel_type="гибрид",
-                    horsepower=150,
+                    horsepower=258,
+                    ice_power_hp=150,
                     electric_power_30min_hp=70,
                     hybrid_layout="parallel",
                 )

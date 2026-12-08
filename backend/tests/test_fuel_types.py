@@ -6,6 +6,9 @@ from app.fuel_types import (
     drive_type_from_trim_source_json,
     fuel_from_trim_source_json,
     horsepower_from_trim_source_json,
+    hybrid_layout_from_text,
+    hybrid_layout_from_trim_source_json,
+    ice_power_hp_from_trim_source_json,
     normalize_fuel_type_ru,
 )
 
@@ -69,6 +72,44 @@ class FuelTypeNormalizeTests(unittest.TestCase):
             ),
         )
         self.assertEqual(drive_type_from_car_trim(trim), "Передний")
+
+
+class HybridTrimPowerTests(unittest.TestCase):
+    def test_layout_from_text(self) -> None:
+        self.assertEqual(hybrid_layout_from_text("增程式"), "sequential")
+        self.assertEqual(hybrid_layout_from_text("插电式混合动力"), "parallel")
+        self.assertIsNone(hybrid_layout_from_text("гибрид"))
+
+    def test_ice_power_from_engine_section_not_motor(self) -> None:
+        raw = json.dumps(
+            [
+                {
+                    "group": "基本参数",
+                    "items": [
+                        {"name": "能源类型", "value": "增程式"},
+                        {"name": "发动机", "value": "增程器 98马力"},
+                        {"name": "电动机(Ps)", "value": "258"},
+                        {"name": "最大功率(kW)", "value": "190"},
+                    ],
+                },
+                {
+                    "group": "发动机",
+                    "items": [
+                        {"name": "最大马力(Ps)", "value": "98"},
+                        {"name": "最大功率(kW)", "value": "72"},
+                    ],
+                },
+                {
+                    "group": "电动机",
+                    "items": [
+                        {"name": "电动机总马力(Ps)", "value": "258"},
+                    ],
+                },
+            ],
+            ensure_ascii=False,
+        )
+        self.assertEqual(hybrid_layout_from_trim_source_json(raw), "sequential")
+        self.assertEqual(ice_power_hp_from_trim_source_json(raw), 98)
 
 
 class FuelParseFromListingTextTests(unittest.TestCase):

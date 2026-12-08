@@ -88,6 +88,11 @@ def fuel_from_car_trim(trim: Any) -> str | None:
 
 
 def _iter_trim_source_items(raw_json: str | None):
+    for _group, item in _iter_trim_source_group_items(raw_json):
+        yield item
+
+
+def _iter_trim_source_group_items(raw_json: str | None):
     if not raw_json or not str(raw_json).strip():
         return
     try:
@@ -99,9 +104,22 @@ def _iter_trim_source_items(raw_json: str | None):
     for section in sections:
         if not isinstance(section, dict):
             continue
+        group = str(section.get("group") or "")
         for item in section.get("items") or []:
             if isinstance(item, dict):
-                yield item
+                yield group, item
+
+
+def _parse_hp_token(name: str, value: str) -> int | None:
+    m = re.search(r"(\d{2,4})", value)
+    if not m:
+        return None
+    hp = int(m.group(1))
+    if "功率" in name and "马力" not in name and ("kW" in value or "kw" in value.lower()):
+        hp = int(round(hp * 1.35962))
+    if 40 <= hp <= 2000:
+        return hp
+    return None
 
 
 def horsepower_from_trim_source_json(raw_json: str | None) -> int | None:
@@ -111,14 +129,8 @@ def horsepower_from_trim_source_json(raw_json: str | None) -> int | None:
         if "最大马力" not in name and name not in ("马力", "最大功率"):
             continue
         value = str(item.get("value") or "").strip()
-        m = re.search(r"(\d{2,4})", value)
-        if not m:
-            continue
-        hp = int(m.group(1))
-        if "功率" in name and "马力" not in name and "kW" in value:
-            # kW → л.с. приблизительно
-            hp = int(round(hp * 1.35962))
-        if 40 <= hp <= 2000:
+        hp = _parse_hp_token(name, value)
+        if hp:
             return hp
     return None
 
@@ -130,6 +142,108 @@ def horsepower_from_car_trim(trim: Any) -> int | None:
         hp = horsepower_from_trim_source_json(getattr(trim, attr, None))
         if hp:
             return hp
+    return None
+
+
+def hybrid_layout_from_text(raw: str | None) -> str | None:
+    """sequential | parallel по типу топлива/названию; None если неясно."""
+    s = re.sub(r"\s+", " ", str(raw or "").strip().lower())
+    if not s:
+        return None
+    # Последовательный / EREV раньше общего «гибрид».
+    if any(k in s for k in ("增程式", "增程", "erev", "range extender", "последовательн")):
+        return "sequential"
+    if any(
+        k in s
+        for k in (
+            "插电式混合",
+            "插电混动",
+            "插电",
+            "油电混合",
+            "混合动力",
+            "phev",
+            "plug-in",
+            "plug in",
+            "подключаем",
+            "параллельн",
+            "idd",
+        )
+    ):
+        return "parallel"
+    return None
+
+
+def hybrid_layout_from_trim_source_json(raw_json: str | None) -> str | None:
+    for item in _iter_trim_source_items(raw_json):
+        name = str(item.get("name") or "")
+        if "能源类型" not in name and "燃料类型" not in name:
+            continue
+        layout = hybrid_layout_from_text(str(item.get("value") or ""))
+        if layout:
+            return layout
+    return None
+
+
+def ice_power_hp_from_trim_source_json(raw_json: str | None) -> int | None:
+    """
+    Мощность ДВС из комплектации: только секция «发动机», не электромотор и не системный пик.
+
+    Порядок: 最大马力(Ps) в группе 发动机 → 最大功率(kW) там же → «发动机 … N马力» в базовых параметрах.
+    """
+    for group, item in _iter_trim_source_group_items(raw_json):
+        if "发动机" not in group:
+            continue
+        name = str(item.get("name") or "")
+        value = str(item.get("value") or "").strip()
+        if "电动机" in name or "电机" in name:
+            continue
+        if "最大马力" in name:
+            hp = _parse_hp_token(name, value)
+            if hp:
+                return hp
+    for group, item in _iter_trim_source_group_items(raw_json):
+        if "发动机" not in group:
+            continue
+        name = str(item.get("name") or "")
+        value = str(item.get("value") or "").strip()
+        if "电动机" in name or "电机" in name:
+            continue
+        if "最大功率" in name and "净" not in name:
+            # В Autohome часто «最大功率(kW)» = «72» без суффикса в value.
+            blob = value if re.search(r"kW", value, re.I) else f"{value} kW"
+            hp = _parse_hp_token(name if "马力" in name else "最大功率 kW", blob)
+            if hp:
+                return hp
+    for group, item in _iter_trim_source_group_items(raw_json):
+        name = str(item.get("name") or "")
+        if name != "发动机" and "发动机" not in name:
+            continue
+        value = str(item.get("value") or "")
+        m = re.search(r"(\d{2,4})\s*马力", value)
+        if m:
+            hp = int(m.group(1))
+            if 40 <= hp <= 2000:
+                return hp
+    return None
+
+
+def ice_power_hp_from_car_trim(trim: Any) -> int | None:
+    if trim is None:
+        return None
+    for attr in ("source_spec_json", "spec_json"):
+        hp = ice_power_hp_from_trim_source_json(getattr(trim, attr, None))
+        if hp:
+            return hp
+    return None
+
+
+def hybrid_layout_from_car_trim(trim: Any) -> str | None:
+    if trim is None:
+        return None
+    for attr in ("source_spec_json", "spec_json"):
+        layout = hybrid_layout_from_trim_source_json(getattr(trim, attr, None))
+        if layout:
+            return layout
     return None
 
 

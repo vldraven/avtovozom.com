@@ -12,6 +12,7 @@ import {
   normalizeFuelTypeValue,
   needsElectricPower30min,
   needsHybridLayout,
+  needsIcePower,
   HYBRID_LAYOUT_OPTIONS,
 } from "../../lib/fuelTypes";
 import { driveTypeSelectOptions, normalizeDriveTypeValue } from "../../lib/driveTypes";
@@ -75,6 +76,7 @@ export default function StaffEditListingPage() {
   const [horsepower, setHorsepower] = useState("");
   const [electricPower30minHp, setElectricPower30minHp] = useState("");
   const [hybridLayout, setHybridLayout] = useState("");
+  const [icePowerHp, setIcePowerHp] = useState("");
   const [fuelType, setFuelType] = useState("");
   const [transmission, setTransmission] = useState("");
   const [driveType, setDriveType] = useState("");
@@ -172,6 +174,11 @@ export default function StaffEditListingPage() {
       setElectricPower30minHp(
         c.electric_power_30min_hp != null && Number(c.electric_power_30min_hp) > 0
           ? String(c.electric_power_30min_hp)
+          : ""
+      );
+      setIcePowerHp(
+        c.ice_power_hp != null && Number(c.ice_power_hp) > 0
+          ? String(c.ice_power_hp)
           : ""
       );
       const rawLayout = String(c.hybrid_layout || "").trim().toLowerCase();
@@ -381,6 +388,10 @@ export default function StaffEditListingPage() {
     fd.append(
       "hybrid_layout",
       needsHybridLayout(fuelType) ? hybridLayout : ""
+    );
+    fd.append(
+      "ice_power_hp",
+      needsIcePower(fuelType, hybridLayout) ? icePowerHp : ""
     );
     fd.append("transmission", transmission);
     fd.append("drive_type", driveType);
@@ -703,7 +714,10 @@ export default function StaffEditListingPage() {
                   value={fuelType}
                   onChange={(v) => {
                     setFuelType(v);
-                    if (!needsHybridLayout(v)) setHybridLayout("");
+                    if (!needsHybridLayout(v)) {
+                      setHybridLayout("");
+                      setIcePowerHp("");
+                    }
                     if (!needsElectricPower30min(v)) setElectricPower30minHp("");
                   }}
                   options={fuelTypeSelectOptions(fuelType)}
@@ -719,41 +733,61 @@ export default function StaffEditListingPage() {
                 </label>
               </div>
               {needsElectricPower30min(fuelType) ? (
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: needsHybridLayout(fuelType) ? "1fr 1fr" : "1fr",
-                    gap: 12,
-                    alignItems: "start",
-                  }}
-                >
-                  <label className="muted" style={{ display: "grid", gap: 4 }}>
-                    Макс. 30-мин. мощность, л.с.
-                    <input
-                      className="input"
-                      type="number"
-                      min={1}
-                      value={electricPower30minHp}
-                      onChange={(e) => setElectricPower30minHp(e.target.value)}
-                      placeholder="для таможни EV/гибрид"
-                    />
-                  </label>
-                  {needsHybridLayout(fuelType) ? (
+                <>
+                  <div
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: needsHybridLayout(fuelType) ? "1fr 1fr" : "1fr",
+                      gap: 12,
+                      alignItems: "start",
+                    }}
+                  >
                     <label className="muted" style={{ display: "grid", gap: 4 }}>
-                      Тип гибридной установки
-                      <SiteSelectDropdown
-                        className="site-dropdown--block"
-                        placeholder="— выберите —"
-                        value={hybridLayout}
-                        onChange={setHybridLayout}
-                        options={[
-                          { value: "", label: "— выберите —" },
-                          ...HYBRID_LAYOUT_OPTIONS,
-                        ]}
+                      Макс. 30-мин. мощность, л.с.
+                      <input
+                        className="input"
+                        type="number"
+                        min={1}
+                        value={electricPower30minHp}
+                        onChange={(e) => setElectricPower30minHp(e.target.value)}
+                        placeholder="для таможни EV/гибрид"
+                      />
+                    </label>
+                    {needsHybridLayout(fuelType) ? (
+                      <label className="muted" style={{ display: "grid", gap: 4 }}>
+                        Тип гибридной установки
+                        <SiteSelectDropdown
+                          className="site-dropdown--block"
+                          placeholder="— выберите —"
+                          value={hybridLayout}
+                          onChange={(v) => {
+                            setHybridLayout(v);
+                            if (String(v || "").trim().toLowerCase() !== "parallel") {
+                              setIcePowerHp("");
+                            }
+                          }}
+                          options={[
+                            { value: "", label: "— выберите —" },
+                            ...HYBRID_LAYOUT_OPTIONS,
+                          ]}
+                        />
+                      </label>
+                    ) : null}
+                  </div>
+                  {needsIcePower(fuelType, hybridLayout) ? (
+                    <label className="muted" style={{ display: "grid", gap: 4 }}>
+                      Мощность ДВС, л.с.
+                      <input
+                        className="input"
+                        type="number"
+                        min={1}
+                        value={icePowerHp}
+                        onChange={(e) => setIcePowerHp(e.target.value)}
+                        placeholder="для параллельного гибрида"
                       />
                     </label>
                   ) : null}
-                </div>
+                </>
               ) : null}
               <SiteSelectDropdown
                 className="site-dropdown--block"
