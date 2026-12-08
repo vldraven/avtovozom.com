@@ -7055,7 +7055,8 @@ def my_chats(
             Chat.user_id == current_user.id,
         )
     chats = list(db.execute(q).scalars().all())
-    return _build_chat_list_items(db, chats, current_user, is_staff=is_staff)
+    from .garage import enrich_chat_priority
+    return enrich_chat_priority(db, _build_chat_list_items(db, chats, current_user, is_staff=is_staff))
 
 
 @app.delete("/chats/{chat_id}")
@@ -7895,3 +7896,8 @@ def cancel_parser_job(
     db.commit()
     db.refresh(job)
     return job
+
+# Customer garage uses the same account and existing platform chat.
+from .garage import create_garage_router, GarageBodyLimit
+app.add_middleware(GarageBodyLimit)
+app.include_router(create_garage_router(get_current_user, require_roles("admin", "moderator"), _ensure_platform_chat))
