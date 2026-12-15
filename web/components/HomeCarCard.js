@@ -18,15 +18,21 @@ export default function HomeCarCard({
   role,
   "data-home-car-id": dataHomeCarId,
   imagePriority = false,
+  showcase = false,
 }) {
   if (!car) return null;
 
   const title = carListingTitle(car);
   const metaBits = carSpecMetaBits(car);
+  if (showcase && car.year && title.includes(String(car.year))) metaBits.shift();
   const isDesktop = variant === "desktop";
-  const rootCls = ["catalog-card", isDesktop ? "home-d-card" : "home-m-card", className]
+  const rootCls = ["catalog-card", showcase && "home-showcase-card", isDesktop ? "home-d-card" : "home-m-card", className]
     .filter(Boolean)
     .join(" ");
+
+  const price = (
+    <CarTurnkeyPrice car={car} variant="home" className={isDesktop ? "home-d-card__price" : "home-m-card__price"} />
+  );
 
   return (
     <article className={rootCls} role={role} data-home-car-id={dataHomeCarId ?? car.id}>
@@ -43,15 +49,14 @@ export default function HomeCarCard({
           imagePriority={imagePriority}
         />
         <div className={isDesktop ? "catalog-card__content home-d-card__body" : "catalog-card__content home-m-card__body"}>
-          <CarTurnkeyPrice
-            car={car}
-            variant="home"
-            className={isDesktop ? "home-d-card__price" : "home-m-card__price"}
-          />
+          {!showcase && price}
           <p className={isDesktop ? "home-d-card__title" : "home-m-card__title"}>{title}</p>
           {metaBits.length ? (
-            <p className={isDesktop ? "home-d-card__meta" : "home-m-card__meta"}>{metaBits.join(" · ")}</p>
+            <p className={isDesktop ? "home-d-card__meta" : "home-m-card__meta"}>
+              {showcase ? metaBits.map((bit, index) => <span key={index}>{bit}</span>) : metaBits.join(" · ")}
+            </p>
           ) : null}
+          {showcase && price}
         </div>
       </Link>
     </article>

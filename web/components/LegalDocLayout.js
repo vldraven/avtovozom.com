@@ -9,7 +9,7 @@ import { absoluteUrl } from "../lib/siteUrl";
 /**
  * @param {{
  *   meta: { path: string, title: string, description: string, h1: string },
- *   sections: { title: string, paragraphs: string[], list?: string[] }[],
+ *   sections: { id?: string, title: string, paragraphs: string[], list?: string[] }[],
  *   children?: import("react").ReactNode,
  * }} props
  */
@@ -40,7 +40,7 @@ export default function LegalDocLayout({ meta, sections, children }) {
         <h1 className="legal-doc__h1">{meta.h1}</h1>
         <p className="legal-doc__updated muted">Редакция от {LEGAL_DOCS_UPDATED}</p>
         {sections.map((section) => (
-          <section key={section.title} className="legal-doc__section">
+          <section key={section.title} id={section.id} className="legal-doc__section">
             <h2>{section.title}</h2>
             {(section.paragraphs || []).map((p) => (
               <p key={p.slice(0, 48)}>{p}</p>

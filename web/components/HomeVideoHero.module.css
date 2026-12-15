@@ -1,0 +1,184 @@
+.hero {
+  background: #0f172a;
+  color: #f8fafc;
+  padding-bottom: 24px;
+  margin-bottom: 0;
+}
+
+.stage {
+  position: relative;
+  isolation: isolate;
+}
+
+.film {
+  position: absolute;
+  inset: 0 0 0 12%;
+  z-index: -1;
+  background: url("/home-video/poster.jpg") center / cover no-repeat;
+  mask-image: linear-gradient(90deg, transparent, #000 48%);
+}
+
+.film::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg, #0f172a, transparent 28%),
+    linear-gradient(90deg, #0f172a 0%, rgba(15,23,42,.76) 25%, transparent 58%);
+}
+
+.film video {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition: opacity .32s ease;
+}
+
+.film video.visible {
+  opacity: 1;
+}
+
+.content {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: flex-start;
+  min-height: clamp(440px, min(42vw, 100svh - 306px), 710px);
+  padding-block: 48px 80px;
+  position: relative;
+}
+
+/* Reserve the tallest chapter so the buttons stay under the pointer. */
+.copy {
+  width: min(43%, 452px);
+  display: grid;
+  align-items: center;
+}
+
+.chapter { grid-area: 1 / 1; }
+.chapter[aria-hidden="true"] { visibility: hidden; }
+
+.hero .copy .title {
+  text-wrap: balance;
+  font-size: clamp(32px, 2.7vw, 40px);
+  letter-spacing: -.035em;
+  margin-bottom: 14px;
+}
+
+.copy p:last-child {
+  color: #e2e8f0;
+  font-size: 16px;
+  line-height: 1.5;
+  margin-bottom: 22px;
+  text-wrap: pretty;
+}
+
+.metrics {
+  font-size: 13px;
+  font-weight: 500;
+  color: #d3deec;
+  margin: 14px 0 0;
+}
+
+.metrics span { margin-inline: 5px; color: #7dd3fc; }
+
+.actions, .steps {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.steps {
+  position: absolute;
+  bottom: 14px;
+  left: 1.25rem;
+  right: 1.25rem;
+  gap: 26px;
+}
+
+.steps button, .steps a {
+  font: inherit;
+  font-size: .875rem;
+  font-weight: 700;
+  background: transparent;
+  border: none;
+  border-bottom: 2px solid transparent;
+  padding: 10px 0;
+  cursor: pointer;
+  color: #d3deec;
+}
+
+.steps span {
+  color: #7dd3fc;
+  margin-right: 4px;
+}
+
+.steps button[aria-current], .steps button:hover {
+  border-color: #38bdf8;
+  color: white;
+}
+
+.steps a {
+  margin-left: auto;
+}
+
+@media (max-width: 1023px) {
+  .hero { padding-bottom: 0; }
+  .content {
+    display: block;
+    padding: 0 16px 16px;
+    min-height: 0;
+    max-width: 600px;
+  }
+  .film {
+    position: relative;
+    height: clamp(180px, min(68vw, 100svh - 520px), 38svh);
+    inset: auto;
+    background-position: 68% center;
+    mask-image: none;
+  }
+  .film video { object-position: 68% center; }
+  .film::after { background: linear-gradient(transparent 68%, #0f172a); }
+  .copy { width: 100%; padding-top: 6px; }
+  .hero .copy .title {
+    font-size: clamp(21px, 5.85vw, 28px);
+    line-height: 1.15;
+    letter-spacing: -.03em;
+    margin: 0 0 8px;
+    max-width: none;
+  }
+  .copy p:last-child { font-size: 14px; max-width: none; margin-bottom: 16px; }
+  .stage { touch-action: pan-y pinch-zoom; }
+  .steps { position: static; gap: 0; justify-content: space-between; margin-top: 10px; }
+  .steps button { font-size: .8125rem; min-height: 44px; padding: 6px 0; }
+  .steps span { display: block; font-size: 11px; margin: 0 0 2px; }
+  .steps a { display: none; }
+  .steps button:not([aria-current]) span { color: #94a3b8; }
+}
+
+/* Keep the purchase steps above the consent bar, allowing for the header and copy. */
+@media (max-width: 767px) {
+  .film {
+    --header-and-copy: 394px;
+    max-height: max(130px, calc(100svh - var(--header-and-copy) - var(--cookie-dock-offset, 0px) - var(--cookie-height, 0px)));
+  }
+}
+
+@media (max-width: 480px) and (max-height: 720px), (max-width: 359px) {
+  .film { --header-and-copy: 352px; }
+  .content { padding-bottom: 8px; }
+  .steps { margin-top: 4px; }
+  .steps span { display: none; }
+  .steps button { padding-block: 4px; }
+  .copy p:last-child { margin-bottom: 10px; }
+}
+
+@media (max-width: 359px) {
+  .hero .copy .title { font-size: 19px; margin-bottom: 6px; }
+  .copy p:last-child { font-size: 13px; line-height: 1.4; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .film video { transition: none; }
+}

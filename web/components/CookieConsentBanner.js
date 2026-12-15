@@ -1,10 +1,11 @@
 import Link from "next/link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { getCookieConsent, setCookieConsent } from "../lib/cookieConsent";
 import { logCookieChoice } from "../lib/pdConsent";
 
 export default function CookieConsentBanner() {
+  const banner = useRef(null);
   const [visible, setVisible] = useState(false);
 
   useEffect(() => {
@@ -21,6 +22,21 @@ export default function CookieConsentBanner() {
     };
   }, []);
 
+  // Reserve the actual banner height, including wrapped text and the safe area.
+  useEffect(() => {
+    if (!visible) return;
+    const root = document.documentElement;
+    const node = banner.current;
+    const measure = () => root.style.setProperty("--cookie-height", `${node.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => {
+      observer.disconnect();
+      root.style.removeProperty("--cookie-height");
+    };
+  }, [visible]);
+
   function choose(value) {
     const hadAnalytics = getCookieConsent() === "accepted";
     setCookieConsent(value);
@@ -32,21 +48,22 @@ export default function CookieConsentBanner() {
   if (!visible) return null;
 
   return (
-    <div className="cookie-consent" role="dialog" aria-label="Согласие на cookies">
-      <p className="cookie-consent__text">
-        Нужные cookies держат вход и запоминают этот выбор. Кнопка «Принять» отдельно разрешает
-        Яндекс.Метрику: идентификатор посещения, просмотры и клики. Запись экрана и ввода с клавиатуры
-        не ведётся. Подробнее — в <Link href="/consent">согласии</Link> и{" "}
-        <Link href="/privacy">политике</Link>.
-      </p>
-      <div className="cookie-consent__actions">
-        <button type="button" className="btn btn-secondary btn-sm" onClick={() => choose("declined")}>
-          Только необходимые
-        </button>
-        <button type="button" className="btn btn-primary btn-sm" onClick={() => choose("accepted")}>
-          Принять
-        </button>
+    <section ref={banner} className="cookie-consent" aria-label="Согласие на cookies"
+      aria-describedby="cookie-consent-text">
+      <div className="container cookie-consent__inner">
+        <p id="cookie-consent-text" className="cookie-consent__text">
+          Мы используем <Link href="/privacy">cookies</Link> для работы сайта. С вашего согласия
+          собираем статистику просмотров и кликов. <Link href="/consent#cookies">Подробнее</Link>
+        </p>
+        <div className="cookie-consent__actions">
+          <button type="button" className="btn btn-secondary" onClick={() => choose("declined")}>
+            Только необходимые
+          </button>
+          <button type="button" className="btn btn-primary" onClick={() => choose("accepted")}>
+            Принять
+          </button>
+        </div>
       </div>
-    </div>
+    </section>
   );
 }

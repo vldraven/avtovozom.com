@@ -8,6 +8,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      web_only:
+        description: Rebuild only the web service
+        type: boolean
+        default: false
 
 concurrency:
   group: deploy-production
@@ -19,6 +24,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Rsync and docker compose
         env:
@@ -26,6 +33,8 @@ jobs:
           DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
           DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
           SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          BEFORE: ${{ github.event.before }}
+          WEB_ONLY: ${{ inputs.web_only }}
         run: |
           set -euo pipefail
           test -n "${DEPLOY_HOST:-}" && test -n "${DEPLOY_USER:-}" && test -n "${DEPLOY_PATH:-}" && test -n "${SSH_KEY:-}" || {
@@ -48,6 +57,24 @@ jobs:
             exit 255
           fi
           RSYNC_RSH="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new"
+          # A web release must not replace a separately deployed backend.
+          if [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
+            git cat-file -e "$BEFORE^{commit}"
+            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ':!web/' ':!.github/workflows/deploy-production.yml' &&
+               ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- web/; then
+              WEB_ONLY=true
+            fi
+          fi
+          if [[ "$WEB_ONLY" == true ]]; then
+            echo "Deploying web only: $GITHUB_SHA"
+            rsync -avz -e "$RSYNC_RSH" --delete \
+              --exclude 'node_modules/' --exclude '.next/' --exclude '.env*' --exclude 'media/' \
+              web/ "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/web/"
+            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
+              "${DEPLOY_USER}@${DEPLOY_HOST}" \
+              "cd '${DEPLOY_PATH}' && docker compose -f docker-compose.prod.yml up -d --no-deps --build --wait --wait-timeout 150 web && docker compose -f docker-compose.prod.yml ps"
+            exit 0
+          fi
           STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
           echo "Снимок search_profiles → backups/search_profiles-${STAMP}.sql"
           ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
@@ -63,6 +90,7 @@ jobs:
             --exclude '.env' \
             --exclude 'media/' \
             --exclude 'backups/' \
+            --exclude '.releases/' \
             --exclude '.cursor/' \
             --exclude '.seo-hero-worktree/' \
             --exclude '.DS_Store' \

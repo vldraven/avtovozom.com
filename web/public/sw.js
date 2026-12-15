@@ -19,6 +19,7 @@ self.addEventListener("activate", (event) => {
 function isCacheableRequest(request) {
   const url = new URL(request.url);
   if (request.method !== "GET") return false;
+  if (request.destination === "video" || request.headers.has("range")) return false;
   if (url.origin !== self.location.origin) return false;
   if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/media/")) return false;
   if (request.headers.has("authorization")) return false;

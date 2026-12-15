@@ -4,12 +4,11 @@ import Link from "next/link";
 import { useRouter } from "next/router";
 
 import CatalogCardMedia from "../components/CatalogCardMedia";
-import CatalogQuickFilters from "../components/CatalogQuickFilters";
-import BrandLogoMarquee from "../components/BrandLogoMarquee";
 import CarTurnkeyPrice from "../components/CarTurnkeyPrice";
 import DealerOpenRequests from "../components/DealerOpenRequests";
+import HomeVideoHero from "../components/HomeVideoHero";
 import HomeCarCard from "../components/HomeCarCard";
-import NewCarsShowcase from "../components/NewCarsShowcase";
+import HomeCarShowcase from "../components/HomeCarShowcase";
 import SiteSelectDropdown from "../components/SiteSelectDropdown";
 import SiteLogo from "../components/SiteLogo";
 import HeaderMessagesLink from "../components/HeaderMessagesLink";
@@ -20,7 +19,6 @@ import TelegramChannelHeaderLink from "../components/TelegramChannelHeaderLink";
 import TelegramChannelSticky from "../components/TelegramChannelSticky";
 import RequestConfirmModal from "../components/RequestConfirmModal";
 import { fetchAuthMe, getStoredToken, resolveAuthSessionFailure } from "../lib/auth";
-import { carSpecMetaBits, carListingTitle } from "../lib/carCardMeta";
 import { listingCarHref, publicCarHref } from "../lib/carRoutes";
 import { LIST_PHOTO_LIMIT, MEDIA_WIDTH, mediaSrc } from "../lib/media";
 import { peekScrollRestoreTarget, isListingBackNavigation, saveListingReturnPath, markScrollRestoreTarget } from "../lib/listingNavigation";
@@ -38,7 +36,6 @@ import { useSiteMode } from "../lib/siteMode";
 import { getServerApiBase, serverFetch } from "../lib/serverApiUrl";
 import { trimCatalogTreeForSsr } from "../lib/catalogTreeSsr";
 import {
-  appendFiltersToSearchParams,
   catalogFiltersToQuery,
   EMPTY_CATALOG_FILTERS,
   FUEL_TYPE_OPTIONS,
@@ -63,21 +60,6 @@ const HOME_FUEL_TYPE_OPTIONS = [{ value: "", label: "Любое" }, ...FUEL_TYPE
 const HOME_PRICE_OPTIONS = [
   { value: "", label: "Любая" },
   ...RUB_TO_PRESETS.map((p) => ({ value: p.value, label: p.label })),
-];
-
-const HOME_DEAL_STEPS = [
-  { n: 1, title: "Выбор и расчёт", text: "Поможем выбрать авто и подготовим расчёт до вашего города" },
-  {
-    n: 2,
-    title: "Договор",
-    text: "Проверяем авто, согласуем условия и сопровождаем договор с дилером.",
-  },
-  { n: 3, title: "Доставка", text: "Организуем перевозку. Статусы — в личном кабинете." },
-  {
-    n: 4,
-    title: "Оформление",
-    text: "Таможенное оформление, ЭПТС и передача автомобиля.",
-  },
 ];
 
 const HOME_BENEFITS = [
@@ -105,28 +87,42 @@ const HOME_BENEFITS = [
   },
 ];
 
-const HOME_STEP_ICONS = [
-  <>
-    <path d="M9 12h6M9 16h6M9 8h2" />
-    <path d="M14 3v4a1 1 0 0 0 1 1h4" />
-    <path d="M15 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" />
-  </>,
-  <>
-    <circle cx="10" cy="10" r="6" />
-    <path d="m21 21-4.35-4.35" />
-    <path d="m8 10 1.5 1.5L13 8" />
-  </>,
-  <>
-    <path d="M1 3h13v13H1z" />
-    <path d="M14 8h4l3 3v5h-7z" />
-    <circle cx="5.5" cy="18.5" r="1.8" />
-    <circle cx="17.5" cy="18.5" r="1.8" />
-  </>,
-  <>
-    <path d="M9 11l3 3L22 4" />
-    <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
-  </>,
-];
+function HomeBrands({ brands }) {
+  if (!brands.length) return null;
+  return (
+    <section className="home-brands" aria-label="Популярные марки">
+      <h2>Популярные марки</h2>
+      <div className="home-brands__list">
+        {brands.map((brand) => (
+          <Link key={brand.id} href={`/catalog/${brand.slug}`} className="home-brands__item">
+            <img src={mediaSrc(brand.logo_storage_url)} alt="" width={48} height={48}
+              loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
+            <span>{brand.name}</span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function HomeDeliveryCost({ reviewMode }) {
+  return (
+    <section className="home-cost" aria-label="Стоимость доставки">
+      <div>
+        <h2>Что входит в цену до Москвы?</h2>
+        <p>К цене автомобиля у дилера мы уже прибавили расходы в Китае, международную перевозку, таможенные платежи и доставку до Москвы</p>
+        <Link href="/customs-calculator">Таможенный калькулятор <span aria-hidden="true">→</span></Link>
+      </div>
+      {!reviewMode && (
+        <aside>
+          <h3>Нужна доставка в другой город?</h3>
+          <p>Расскажите, какое авто ищете и куда его привезти. Подберём варианты и рассчитаем полную стоимость</p>
+          <Link href="/request-quote" className="btn btn-primary">Подобрать автомобиль</Link>
+        </aside>
+      )}
+    </section>
+  );
+}
 
 /** Иначе GET справочников может отдаваться из HTTP-кэша без только что созданной записи. */
 const STAFF_GET_INIT = { cache: "no-store" };
@@ -185,7 +181,7 @@ function formatApiErrorDetail(body) {
   return String(d);
 }
 
-/** SSR уже отдал ленту — не дублируем клиентский fetch (фильтры/staff по-прежнему дергают loadCars). */
+/** SSR уже отдал ленту — не дублируем клиентский fetch. */
 function homeHasSsrListSeed(initialData) {
   if (!initialData) return false;
   return (
@@ -212,8 +208,6 @@ export default function Home({ initialData = null, initialPromo = null }) {
   const [heroFuelType, setHeroFuelType] = useState("");
   const [heroModels, setHeroModels] = useState([]);
   const [heroModelsBusy, setHeroModelsBusy] = useState(false);
-  const [homeFilterDraft, setHomeFilterDraft] = useState(EMPTY_CATALOG_FILTERS);
-  const [homeFilterApplied, setHomeFilterApplied] = useState(EMPTY_CATALOG_FILTERS);
   const [newCars, setNewCars] = useState(initialData?.newCars ?? []);
   const [promoCampaign, setPromoCampaign] = useState(initialPromo);
   const heroParallaxRef = useRef(null);
@@ -404,17 +398,11 @@ export default function Home({ initialData = null, initialPromo = null }) {
     params.set("photo_limit", String(LIST_PHOTO_LIMIT));
     params.set("limit", String(HOME_FRESH_LOTS_LIMIT));
     params.set("sort", "date_desc");
-    if (homeFilterApplied.brandId) params.set("brand_id", String(homeFilterApplied.brandId));
-    if (homeFilterApplied.modelId) params.set("model_id", String(homeFilterApplied.modelId));
-    appendFiltersToSearchParams(params, homeFilterApplied);
     const popularParams = new URLSearchParams();
     popularParams.set("is_popular", "true");
     popularParams.set("photo_limit", String(LIST_PHOTO_LIMIT));
     popularParams.set("limit", String(HOME_POPULAR_CARS_LIMIT));
     popularParams.set("sort", "date_desc");
-    if (homeFilterApplied.brandId) popularParams.set("brand_id", String(homeFilterApplied.brandId));
-    if (homeFilterApplied.modelId) popularParams.set("model_id", String(homeFilterApplied.modelId));
-    appendFiltersToSearchParams(popularParams, homeFilterApplied);
     try {
       const [res, popularRes] = await Promise.all([
         fetch(`${API_URL}/cars?${params.toString()}`),
@@ -447,7 +435,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
       setCatalogCbr(null);
       setCatalogCbrError("network");
     }
-  }, [router.isReady, router.asPath, catalogBrands, homeFilterApplied]);
+  }, [router.isReady, router.asPath, catalogBrands]);
 
   function onSearchSubmit(e) {
     e.preventDefault();
@@ -530,29 +518,6 @@ export default function Home({ initialData = null, initialPromo = null }) {
     if (flagged.length) return flagged;
     return sortBrands(withLogo(quickFilterBrands.length ? quickFilterBrands : catalogBrands));
   }, [catalogBrands, quickFilterBrands]);
-
-  const homeFilterBrandOptions = useMemo(
-    () => sortedBrands.map((b) => ({ id: b.id, name: b.name })),
-    [sortedBrands]
-  );
-
-  const homeFilterModelOptions = useMemo(() => {
-    if (!homeFilterDraft.brandId) return [];
-    const brand = (catalogTree || []).find((b) => b.id === homeFilterDraft.brandId);
-    if (brand?.models?.length) {
-      return brand.models.map((m) => ({ id: m.id, name: m.name }));
-    }
-    return [];
-  }, [catalogTree, homeFilterDraft.brandId]);
-
-  const applyHomeQuickFilters = useCallback(
-    (filtersOverride) => {
-      const fd = filtersOverride || homeFilterDraft;
-      setHomeFilterDraft(fd);
-      setHomeFilterApplied(fd);
-    },
-    [homeFilterDraft]
-  );
 
   const showCountLabel = total
     ? `Показать ${Number(total).toLocaleString("ru-RU")}`
@@ -1380,7 +1345,6 @@ export default function Home({ initialData = null, initialPromo = null }) {
   useEffect(() => {
     if (!router.isReady) return;
     // SSR-seed или «назад» из карточки: не дублируем ленту (один раз на mount).
-    // Смена фильтров меняет loadHomeCatalogParallel → эффект снова грузит.
     if (skipHomeListFetchOnceRef.current) {
       skipHomeListFetchOnceRef.current = false;
       if (router.asPath && cars.length > 0) {
@@ -1400,7 +1364,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
     }
     loadHomeCatalogParallel();
     // Намеренно только loadHomeCatalogParallel + isReady: skip срабатывает один раз
-    // после Back; смена фильтров меняет колбэк и снова грузит ленту.
+    // после возврата из карточки.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loadHomeCatalogParallel, router.isReady]);
 
@@ -1475,6 +1439,66 @@ export default function Home({ initialData = null, initialPromo = null }) {
     const t = setInterval(tick, 1500);
     return () => clearInterval(t);
   }, [token, latestParserJob?.id, latestParserJob?.status, loadHomeCatalogParallel]);
+
+  const desktopFilters = (
+    <form className="home-d-filters" onSubmit={onHeroFiltersSubmit}>
+      <div className="home-d-filters__field">
+        <SiteSelectDropdown
+          className="site-dropdown--block"
+          label="Марка"
+          placeholder="Любая"
+          searchable
+          value={heroBrandId}
+          onChange={(v) => {
+            setHeroBrandId(v || "");
+            setHeroModelId("");
+          }}
+          options={[
+            { value: "", label: "Любая" },
+            ...sortedBrands.map((b) => ({ value: String(b.id), label: b.name })),
+          ]}
+        />
+      </div>
+      <div className="home-d-filters__field">
+        <SiteSelectDropdown
+          className="site-dropdown--block"
+          label="Модель"
+          placeholder={heroModelsBusy ? "Загрузка…" : "Любая"}
+          searchable
+          disabled={!heroBrandId || heroModelsBusy}
+          value={heroModelId}
+          onChange={(v) => setHeroModelId(v || "")}
+          options={[
+            { value: "", label: heroModelsBusy ? "Загрузка…" : "Любая" },
+            ...heroModels.map((m) => ({ value: String(m.id), label: m.name })),
+          ]}
+        />
+      </div>
+      <div className="home-d-filters__field">
+        <SiteSelectDropdown
+          className="site-dropdown--block"
+          label="Итого в Москве"
+          placeholder="Любая"
+          value={heroRubTo}
+          onChange={(v) => setHeroRubTo(v || "")}
+          options={HOME_PRICE_OPTIONS}
+        />
+      </div>
+      <div className="home-d-filters__field">
+        <SiteSelectDropdown
+          className="site-dropdown--block"
+          label="Тип топлива"
+          placeholder="Любая"
+          value={heroFuelType}
+          onChange={(v) => setHeroFuelType(v || "")}
+          options={HOME_FUEL_TYPE_OPTIONS}
+        />
+      </div>
+      <button type="submit" className="btn btn-primary home-d-filters__submit">
+        {showCountLabel}
+      </button>
+    </form>
+  );
 
   return (
     <>
@@ -1637,112 +1661,99 @@ export default function Home({ initialData = null, initialPromo = null }) {
         ) : null}
       </header>
 
-      <main className="site-main site-main--home">
-        <div className="container">
+      <main className={`site-main site-main--home${homePromoOn ? "" : " home-with-film"}`}>
+        <div className="home-m-top home-only-mobile">
+          <div className="home-m-top__row">
+            <SiteLogo className="home-m-top__logo" />
+            <div id="home-chat-slot" />
+            {!token ? (
+              reviewMode ? null : (
+              <Link href="/auth" className="home-m-top__login">
+                Войти
+              </Link>
+              )
+            ) : (
+              <div className="home-m-top__auth">
+                <HeaderMessagesLink token={token} />
+                <HeaderProfileLink token={token} me={me} />
+              </div>
+            )}
+          </div>
+          <form className="home-m-search" onSubmit={onSearchSubmit} role="search">
+            <span className="home-m-search__icon" aria-hidden>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+                <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.7" />
+                <path d="m16 16 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+              </svg>
+            </span>
+            <input
+              className="home-m-search__input"
+              name="q"
+              enterKeyHint="search"
+              placeholder="Марка, модель или VIN"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              autoComplete="off"
+              aria-label="Поиск по каталогу"
+            />
+          </form>
+        </div>
+        {!homePromoOn && (
+          <HomeVideoHero reviewMode={reviewMode}>
+            {desktopFilters}
+          </HomeVideoHero>
+        )}
+        <div className="container" id="home-selection">
           {/* ===================== MOBILE showcase (guest mockup) ===================== */}
           <div className="home-m home-only-mobile">
-            <div className="home-m-top">
-              <div className="home-m-top__row">
-                <SiteLogo className="home-m-top__logo" />
-                {!token ? (
-                  reviewMode ? null : (
-                  <Link href="/auth" className="home-m-top__login">
-                    Войти
+            {homePromoOn && (
+              <section
+                className="home-m-hero home-m-hero--promo"
+                aria-label="Витрина"
+                style={{ "--promo-accent": homePromoAccent }}
+              >
+                <p className="home-m-hero__eyebrow">
+                  {promoCampaign.eyebrow || "Для подписчиков Telegram"}
+                </p>
+                <h1 className="home-m-hero__title">
+                  {promoCampaign.title_accent ? (
+                    <span className="home-m-hero__title-accent">{promoCampaign.title_accent}</span>
+                  ) : null}
+                  {promoCampaign.title_accent ? " " : null}
+                  {homePromoTitleLines.length
+                    ? homePromoTitleLines.map((line, i) => (
+                        <span key={i}>
+                          {i > 0 ? <br /> : null}
+                          {line}
+                        </span>
+                      ))
+                    : null}
+                </h1>
+                <p className="home-m-hero__subtitle">
+                  {promoCampaign.subtitle || "Скидка на подбор, сопровождение сделки, таможенное оформление, получение СБКТС и ЭПТС."}
+                </p>
+                {!reviewMode ? (
+                <div className="home-m-hero__cta-row">
+                  <Link
+                    href={homePromoHref}
+                    className="btn btn-primary home-m-hero__cta home-m-hero__cta--promo"
+                    onClick={onHomePromoCtaClick}
+                  >
+                    {promoCampaign.cta_label || "Оставить заявку"}
                   </Link>
-                  )
+                  <Link href="/catalog" className="btn home-m-hero__cta home-m-hero__cta--ghost">
+                    Каталог
+                  </Link>
+                </div>
                 ) : (
-                  <div className="home-m-top__auth">
-                    <HeaderMessagesLink token={token} />
-                    <HeaderProfileLink token={token} me={me} />
-                  </div>
+                <div className="home-m-hero__cta-row">
+                  <Link href="/catalog" className="btn btn-primary home-m-hero__cta">
+                    Каталог
+                  </Link>
+                </div>
                 )}
-              </div>
-              <form className="home-m-search" onSubmit={onSearchSubmit} role="search">
-                <span className="home-m-search__icon" aria-hidden>
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                    <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.7" />
-                    <path d="m16 16 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-                  </svg>
-                </span>
-                <input
-                  className="home-m-search__input"
-                  name="q"
-                  placeholder="Марка, модель или VIN"
-                  value={q}
-                  onChange={(e) => setQ(e.target.value)}
-                  autoComplete="off"
-                  aria-label="Поиск по каталогу"
-                />
-              </form>
-              <div className="home-m-filters">
-                <CatalogQuickFilters
-                  brands={homeFilterBrandOptions}
-                  models={homeFilterModelOptions}
-                  draft={homeFilterDraft}
-                  applied={homeFilterApplied}
-                  onChangeDraft={setHomeFilterDraft}
-                  onApply={applyHomeQuickFilters}
-                  applyLabel="Показать"
-                  applyOnSelect
-                />
-              </div>
-            </div>
-
-            <section
-              className={`home-m-hero${homePromoOn ? " home-m-hero--promo" : ""}`}
-              aria-label="Витрина"
-              style={homePromoOn ? { "--promo-accent": homePromoAccent } : undefined}
-            >
-              <p className="home-m-hero__eyebrow">
-                {homePromoOn ? promoCampaign.eyebrow || "Для подписчиков Telegram" : "Автовозом"}
-              </p>
-              <h1 className="home-m-hero__title">
-                {homePromoOn ? (
-                  <>
-                    {promoCampaign.title_accent ? (
-                      <span className="home-m-hero__title-accent">{promoCampaign.title_accent}</span>
-                    ) : null}
-                    {promoCampaign.title_accent ? " " : null}
-                    {homePromoTitleLines.length
-                      ? homePromoTitleLines.map((line, i) => (
-                          <span key={i}>
-                            {i > 0 ? <br /> : null}
-                            {line}
-                          </span>
-                        ))
-                      : null}
-                  </>
-                ) : (
-                  "Авто из Китая напрямую от дилеров — легко с Автовозом"
-                )}
-              </h1>
-              <p className="home-m-hero__subtitle">
-                {homePromoOn
-                  ? promoCampaign.subtitle ||
-                    "Скидка на подбор, сопровождение сделки, таможенное оформление, получение СБКТС и ЭПТС."
-                  : "Подбор, выкуп, доставка и таможенное оформление в России. Весь процесс — в личном кабинете."}
-              </p>
-              {!reviewMode ? (
-              <div className="home-m-hero__cta-row">
-                <Link
-                  href={homePromoOn ? homePromoHref : "/request-quote"}
-                  className={`btn btn-primary home-m-hero__cta${homePromoOn ? " home-m-hero__cta--promo" : ""}`}
-                  onClick={homePromoOn ? onHomePromoCtaClick : undefined}
-                >
-                  {homePromoOn ? promoCampaign.cta_label || "Оставить заявку" : "Рассчитать"}
-                </Link>
-                <Link href="/catalog" className="btn home-m-hero__cta home-m-hero__cta--ghost">
-                  Каталог
-                </Link>
-              </div>
-              ) : (
-              <div className="home-m-hero__cta-row">
-                <Link href="/catalog" className="btn btn-primary home-m-hero__cta">
-                  Каталог
-                </Link>
-              </div>
-              )}
-            </section>
+              </section>
+            )}
 
             {activeDeal ? (
               <div className="home-deal-card">
@@ -1777,79 +1788,38 @@ export default function Home({ initialData = null, initialPromo = null }) {
             <div className="home-quick-tiles" role="navigation" aria-label="Быстрые действия">
               <Link href="/customs-calculator" className="home-quick-tile">
                 <span className="home-quick-tile__icon" aria-hidden>
-                  ₽
+                  <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="4" y="2" width="16" height="20" rx="3" /><path d="M8 7h8M8 12h1m3 0h1m3 0h.01M8 17h1m3 0h1m3 0h.01" />
+                  </svg>
                 </span>
                 <span className="home-quick-tile__label">Калькулятор</span>
               </Link>
               {reviewMode ? null : (
               <Link href="/request-quote" className="home-quick-tile">
                 <span className="home-quick-tile__icon" aria-hidden>
-                  ✎
+                  <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 4H5a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2h13a2 2 0 0 0 2-2v-7M17 3a2.8 2.8 0 0 1 4 4L11 17l-5 1 1-5z" />
+                  </svg>
                 </span>
                 <span className="home-quick-tile__label">Заявка</span>
               </Link>
               )}
               <Link href="/faq" className="home-quick-tile">
                 <span className="home-quick-tile__icon" aria-hidden>
-                  ?
+                  <svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="10" /><path d="M9 9a3 3 0 1 1 4.5 2.6C12 12.5 12 13 12 14m0 3h.01" />
+                  </svg>
                 </span>
                 <span className="home-quick-tile__label">FAQ</span>
               </Link>
             </div>
 
-            <NewCarsShowcase cars={newCars} variant="mobile" onCarClick={saveHomeScrollPosition} />
+            <HomeCarShowcase title="Новые автомобили" href="/catalog?is_new=true" cars={newCars} variant="mobile" onCarClick={saveHomeScrollPosition} />
 
-            {popularBrands.length > 0 ? (
-              <section className="home-m-brands" aria-label="Популярные марки">
-                <div className="home-m-brands__head">
-                  <h2 className="home-m-brands__title">Популярные марки</h2>
-                </div>
-                <div className="home-m-brands__scroller">
-                  {popularBrands.map((b) => (
-                    <Link
-                      key={b.id}
-                      href={`/catalog/${b.slug}`}
-                      className="home-m-brands__tile"
-                      title={b.name}
-                    >
-                      <img
-                        src={mediaSrc(b.logo_storage_url)}
-                        alt=""
-                        width={40}
-                        height={40}
-                        loading="lazy"
-                        decoding="async"
-                        className="home-m-brands__logo"
-                      />
-                    </Link>
-                  ))}
-                </div>
-              </section>
-            ) : null}
+            <HomeBrands brands={popularBrands} />
 
-            {popularCars.length > 0 ? (
-              <section className="home-m-models" aria-label="Популярные модели">
-                <div className="home-m-models__head">
-                  <h2 className="home-m-models__title">Популярные модели</h2>
-                  <Link href="/catalog" className="home-m-models__link">
-                    Все
-                  </Link>
-                </div>
-                <div className="home-m-models__scroller">
-                  {popularCars.map((car, idx) => (
-                    <HomeCarCard
-                      key={`m-pop-${car.id}`}
-                      car={car}
-                      variant="mobile"
-                      className="home-m-models__card"
-                      draggable={false}
-                      imagePriority={idx < 2}
-                      onClickCapture={(e) => saveHomeScrollPosition(e, car.id)}
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : null}
+            <HomeCarShowcase title="Популярные модели" linkLabel="Все модели" cars={popularCars}
+              variant="mobile" onCarClick={saveHomeScrollPosition} />
 
             <section className="home-m-arrivals" aria-label="Последние поступления">
               <div className="home-m-arrivals__head">
@@ -1871,9 +1841,10 @@ export default function Home({ initialData = null, initialPromo = null }) {
                 </div>
               ) : (
                 <div className="home-m-arrivals__list">
-                  {cars.slice(0, HOME_FRESH_LOTS_LIMIT).map((car, idx) => (
+                  {cars.slice(0, 4).map((car, idx) => (
                     <HomeCarCard
                       key={`m-${car.id}`}
+                      showcase
                       car={car}
                       variant="mobile"
                       draggable={false}
@@ -1881,18 +1852,23 @@ export default function Home({ initialData = null, initialPromo = null }) {
                       onClickCapture={(e) => saveHomeScrollPosition(e, car.id)}
                     />
                   ))}
+                  <Link href="/catalog?sort=date_desc" className="btn btn-secondary home-m-arrivals__more">
+                    Все поступления в каталоге
+                  </Link>
                 </div>
               )}
             </section>
 
+            <HomeDeliveryCost reviewMode={reviewMode} />
+
             {!token && !reviewMode ? (
               <aside className="home-m-auth-card">
-                <h2 className="home-m-auth-card__title">Войдите, чтобы вести сделку</h2>
+                <h2 className="home-m-auth-card__title">Личный кабинет</h2>
                 <p className="home-m-auth-card__text">
-                  Чат с менеджером, избранное, статусы доставки и документы — в личном кабинете.
+                  Сохраняйте автомобили, общайтесь с менеджером и следите за доставкой
                 </p>
                 <Link href="/auth" className="btn btn-primary home-m-auth-card__cta">
-                  Войти или зарегистрироваться
+                  Войти в кабинет
                 </Link>
               </aside>
             ) : null}
@@ -1900,157 +1876,85 @@ export default function Home({ initialData = null, initialPromo = null }) {
 
           {/* ===================== DESKTOP showcase ===================== */}
           <div className="home-d home-only-desktop">
-            <section
-              className={`home-d-hero${homePromoOn ? " home-d-hero--promo" : ""}`}
-              aria-label="Витрина"
-              style={homePromoOn ? { "--promo-accent": homePromoAccent } : undefined}
-              onMouseMove={homePromoOn ? onHeroPromoMove : undefined}
-              onMouseLeave={homePromoOn ? onHeroPromoLeave : undefined}
-            >
-              {homePromoOn && homePromoHeroImg ? (
-                <>
-                  <div className="home-d-hero__media-wrap" aria-hidden>
-                    <div className="home-d-hero__media-parallax" ref={heroParallaxRef}>
-                      <div className="home-d-hero__media-ken">
-                        <img
-                          src={homePromoHeroImg}
-                          alt=""
-                          loading="eager"
-                          fetchPriority="high"
-                        />
+            {homePromoOn && (
+              <section
+                className="home-d-hero home-d-hero--promo"
+                aria-label="Витрина"
+                style={{ "--promo-accent": homePromoAccent }}
+                onMouseMove={onHeroPromoMove}
+                onMouseLeave={onHeroPromoLeave}
+              >
+                {homePromoHeroImg ? (
+                  <>
+                    <div className="home-d-hero__media-wrap" aria-hidden>
+                      <div className="home-d-hero__media-parallax" ref={heroParallaxRef}>
+                        <div className="home-d-hero__media-ken">
+                          <img
+                            src={homePromoHeroImg}
+                            alt=""
+                            loading="eager"
+                            fetchPriority="high"
+                          />
+                        </div>
+                        <span className="home-d-hero__media-sweep" />
                       </div>
-                      <span className="home-d-hero__media-sweep" />
+                    </div>
+                    <div className="home-d-hero__shade" aria-hidden />
+                    <div className="home-d-hero__shade-bottom" aria-hidden />
+                  </>
+                ) : null}
+                <p className="home-d-hero__eyebrow">
+                  {promoCampaign.eyebrow || "Для подписчиков Telegram"}
+                </p>
+                <h1 className="home-d-hero__title">
+                  {promoCampaign.title_accent ? (
+                    <span className="home-d-hero__title-accent">{promoCampaign.title_accent}</span>
+                  ) : null}
+                  {promoCampaign.title_accent ? " " : null}
+                  {homePromoTitleLines.length
+                    ? homePromoTitleLines.map((line, i) => (
+                        <span key={i}>
+                          {i > 0 ? <br /> : null}
+                          {line}
+                        </span>
+                      ))
+                    : null}
+                </h1>
+                <p className="home-d-hero__subtitle">
+                  {promoCampaign.subtitle || "Скидка на подбор, сопровождение сделки, таможенное оформление, получение СБКТС и ЭПТС."}
+                </p>
+                {desktopFilters}
+                <div className="home-d-stats" aria-label="Цифры платформы">
+                  <div className="home-d-stats__metrics">
+                    <div className="home-d-stats__item">
+                      <strong>{total ? Number(total).toLocaleString("ru-RU") : "—"}</strong>
+                      <span>авто в подборе</span>
+                    </div>
+                    <div className="home-d-stats__item">
+                      <strong>6–8 нед.</strong>
+                      <span>доставка</span>
+                    </div>
+                    <div className="home-d-stats__item">
+                      <strong>0 ₽</strong>
+                      <span>за расчёт и отчёты</span>
                     </div>
                   </div>
-                  <div className="home-d-hero__shade" aria-hidden />
-                  <div className="home-d-hero__shade-bottom" aria-hidden />
-                </>
-              ) : null}
-              <p className="home-d-hero__eyebrow">
-                {homePromoOn ? promoCampaign.eyebrow || "Для подписчиков Telegram" : "Автовозом"}
-              </p>
-              <h1 className="home-d-hero__title">
-                {homePromoOn ? (
-                  <>
-                    {promoCampaign.title_accent ? (
-                      <span className="home-d-hero__title-accent">{promoCampaign.title_accent}</span>
-                    ) : null}
-                    {promoCampaign.title_accent ? " " : null}
-                    {homePromoTitleLines.length
-                      ? homePromoTitleLines.map((line, i) => (
-                          <span key={i}>
-                            {i > 0 ? <br /> : null}
-                            {line}
-                          </span>
-                        ))
-                      : null}
-                  </>
-                ) : (
-                  "Авто из Китая напрямую от дилеров — легко с Автовозом"
-                )}
-              </h1>
-              <p className="home-d-hero__subtitle">
-                {homePromoOn
-                  ? promoCampaign.subtitle ||
-                    "Скидка на подбор, сопровождение сделки, таможенное оформление, получение СБКТС и ЭПТС."
-                  : "Подбор, выкуп, доставка и таможенное оформление в России. Весь процесс — в личном кабинете."}
-              </p>
-              <form className="home-d-filters" onSubmit={onHeroFiltersSubmit}>
-                <div className="home-d-filters__field">
-                  <SiteSelectDropdown
-                    className="site-dropdown--block"
-                    label="Марка"
-                    placeholder="Любая"
-                    searchable
-                    value={heroBrandId}
-                    onChange={(v) => {
-                      setHeroBrandId(v || "");
-                      setHeroModelId("");
-                    }}
-                    options={[
-                      { value: "", label: "Любая" },
-                      ...sortedBrands.map((b) => ({ value: String(b.id), label: b.name })),
-                    ]}
-                  />
+                  {reviewMode ? null : (
+                  <Link
+                    href={homePromoHref}
+                    className="btn home-d-stats__quote home-d-stats__quote--promo"
+                    onClick={onHomePromoCtaClick}
+                  >
+                    {promoCampaign.cta_label || "Оставить заявку"}
+                  </Link>
+                  )}
                 </div>
-                <div className="home-d-filters__field">
-                  <SiteSelectDropdown
-                    className="site-dropdown--block"
-                    label="Модель"
-                    placeholder={heroModelsBusy ? "Загрузка…" : "Любая"}
-                    searchable
-                    disabled={!heroBrandId || heroModelsBusy}
-                    value={heroModelId}
-                    onChange={(v) => setHeroModelId(v || "")}
-                    options={[
-                      { value: "", label: heroModelsBusy ? "Загрузка…" : "Любая" },
-                      ...heroModels.map((m) => ({ value: String(m.id), label: m.name })),
-                    ]}
-                  />
-                </div>
-                <div className="home-d-filters__field">
-                  <SiteSelectDropdown
-                    className="site-dropdown--block"
-                    label="Итого в Москве"
-                    placeholder="Любая"
-                    value={heroRubTo}
-                    onChange={(v) => setHeroRubTo(v || "")}
-                    options={HOME_PRICE_OPTIONS}
-                  />
-                </div>
-                <div className="home-d-filters__field">
-                  <SiteSelectDropdown
-                    className="site-dropdown--block"
-                    label="Тип топлива"
-                    placeholder="Любая"
-                    value={heroFuelType}
-                    onChange={(v) => setHeroFuelType(v || "")}
-                    options={HOME_FUEL_TYPE_OPTIONS}
-                  />
-                </div>
-                <button type="submit" className="btn btn-primary home-d-filters__submit">
-                  {showCountLabel}
-                </button>
-              </form>
-              <div className="home-d-stats" aria-label="Цифры платформы">
-                <div className="home-d-stats__metrics">
-                  <div className="home-d-stats__item">
-                    <strong>{total ? Number(total).toLocaleString("ru-RU") : "—"}</strong>
-                    <span>авто в подборе</span>
-                  </div>
-                  <div className="home-d-stats__item">
-                    <strong>6–8 нед.</strong>
-                    <span>доставка</span>
-                  </div>
-                  <div className="home-d-stats__item">
-                    <strong>0 ₽</strong>
-                    <span>за расчёт и отчёты</span>
-                  </div>
-                </div>
-                {reviewMode ? null : (
-                <Link
-                  href={homePromoOn ? homePromoHref : "/request-quote"}
-                  className={`btn home-d-stats__quote${homePromoOn ? " home-d-stats__quote--promo" : ""}`}
-                  onClick={homePromoOn ? onHomePromoCtaClick : undefined}
-                >
-                  {homePromoOn
-                    ? promoCampaign.cta_label || "Оставить заявку"
-                    : "Рассчитать стоимость"}
-                </Link>
-                )}
-              </div>
-            </section>
-
-            <NewCarsShowcase cars={newCars} variant="desktop" onCarClick={saveHomeScrollPosition} />
-
-            {popularBrands.length > 0 ? (
-              <section className="home-d-brands" aria-label="Популярные марки">
-                <div className="home-d-brands__head">
-                  <h2 className="home-d-brands__title">Популярные марки</h2>
-                </div>
-                <BrandLogoMarquee brands={popularBrands} variant="home" />
               </section>
-            ) : null}
+            )}
+
+            <HomeCarShowcase title="Новые автомобили" href="/catalog?is_new=true" cars={newCars} variant="desktop" onCarClick={saveHomeScrollPosition} />
+
+            <HomeBrands brands={popularBrands} />
 
             {activeDeal ? (
               <div className="home-deal-card home-deal-card--desktop">
@@ -2077,14 +1981,8 @@ export default function Home({ initialData = null, initialPromo = null }) {
               </div>
             ) : null}
 
-            <section className="home-d-arrivals" aria-label="Последние поступления">
-              <div className="home-d-arrivals__head">
-                <h2 className="home-d-arrivals__title">Последние поступления</h2>
-                <Link href="/catalog" className="home-d-arrivals__link">
-                  В каталог
-                </Link>
-              </div>
-              {desktopArrivals.length === 0 ? (
+            <HomeCarShowcase title="Последние поступления" href="/catalog?sort=date_desc" cars={desktopArrivals}
+              variant="desktop" onCarClick={saveHomeScrollPosition}>
                 <div className="ui-state">
                   <p className="ui-state__title">Лотов пока нет</p>
                   <div className="ui-state__actions">
@@ -2098,100 +1996,12 @@ export default function Home({ initialData = null, initialPromo = null }) {
                     )}
                   </div>
                 </div>
-              ) : (
-                <div className="home-d-carousel" role="list">
-                  {desktopArrivals.map((car, idx) => {
-                    const title = carListingTitle(car);
-                    const metaBits = carSpecMetaBits(car);
-                    return (
-                      <article
-                        key={car.id}
-                        className="catalog-card home-d-card"
-                        role="listitem"
-                        data-home-car-id={car.id}
-                      >
-                        <Link
-                          href={listingCarHref(car)}
-                          className="catalog-card__main home-d-card__main"
-                          draggable={false}
-                          onClickCapture={(e) => saveHomeScrollPosition(e, car.id)}
-                        >
-                          <CatalogCardMedia
-                            photos={car.photos}
-                            carId={car.id}
-                            car={car}
-                            imagePriority={idx < 4}
-                          />
-                          <div className="catalog-card__content home-d-card__body">
-                            <CarTurnkeyPrice car={car} variant="home" className="home-d-card__price" />
-                            <p className="home-d-card__title">{title}</p>
-                            {metaBits.length ? (
-                              <p className="home-d-card__meta">{metaBits.join(" · ")}</p>
-                            ) : null}
-                          </div>
-                        </Link>
-                      </article>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+            </HomeCarShowcase>
 
-            <div className="home-d-steps-row">
-              <section className="home-d-steps" aria-label="Как проходит покупка">
-                <h2 className="home-d-steps__title">Как проходит покупка</h2>
-                <div className="home-d-steps__grid">
-                  <div className="home-d-steps__connector" aria-hidden />
-                  {HOME_DEAL_STEPS.map((s, i) => (
-                    <article key={s.n} className="home-d-step">
-                      <span className="home-d-step__icon" aria-hidden>
-                        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                          {HOME_STEP_ICONS[i]}
-                        </svg>
-                      </span>
-                      <p className="home-d-step__n">Шаг {s.n}</p>
-                      <p className="home-d-step__title">{s.title}</p>
-                      <p className="home-d-step__text">{s.text}</p>
-                    </article>
-                  ))}
-                </div>
-              </section>
-              {reviewMode ? null : (
-              <aside className="home-d-steps-cta">
-                <p className="home-d-steps-cta__title">Не нашли нужное авто?</p>
-                <p className="home-d-steps-cta__text">
-                  Оставьте заявку — подберём варианты у проверенных дилеров и подготовим расчёт.
-                </p>
-                <Link href="/request-quote" className="btn btn-primary home-d-steps-cta__btn">
-                  Подобрать автомобиль
-                </Link>
-              </aside>
-              )}
-            </div>
+            <HomeDeliveryCost reviewMode={reviewMode} />
 
-            {popularCars.length > 0 ? (
-              <section className="home-d-models" aria-label="Популярные модели">
-                <div className="home-d-models__head">
-                  <h2 className="home-d-models__title">Популярные модели</h2>
-                  <Link href="/catalog" className="home-d-models__link">
-                    Все модели
-                  </Link>
-                </div>
-                <div className="home-d-carousel" role="list">
-                  {popularCars.map((car, idx) => (
-                    <HomeCarCard
-                      key={`pop-${car.id}`}
-                      car={car}
-                      variant="desktop"
-                      role="listitem"
-                      draggable={false}
-                      imagePriority={idx < 4}
-                      onClickCapture={(e) => saveHomeScrollPosition(e, car.id)}
-                    />
-                  ))}
-                </div>
-              </section>
-            ) : null}
+            <HomeCarShowcase title="Популярные модели" linkLabel="Все модели" cars={popularCars}
+              variant="desktop" onCarClick={saveHomeScrollPosition} />
 
             <section className="home-d-benefits" aria-label="Преимущества">
               {HOME_BENEFITS.map((b) => (
