@@ -1,3 +1,4 @@
+import { createPortal } from "react-dom";
 import Link from "next/link";
 import { useRouter } from "next/router";
 import { useCallback, useEffect, useRef, useState } from "react";
@@ -102,6 +103,15 @@ function formatMsgTime(iso) {
 
 export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
   const router = useRouter();
+  const [homeSlot, setHomeSlot] = useState(null);
+  useEffect(() => {
+    if (router.pathname !== "/") return;
+    const narrow = window.matchMedia("(max-width: 1023px)");
+    const sync = () => setHomeSlot(narrow.matches ? document.getElementById("home-chat-slot") : document.body);
+    sync();
+    narrow.addEventListener("change", sync);
+    return () => narrow.removeEventListener("change", sync);
+  }, [router.pathname]);
   const [isMobile, setIsMobile] = useState(false);
   const [phase, setPhase] = useState("collapsed");
   const [token, setToken] = useState("");
@@ -463,6 +473,20 @@ export default function ChatEntryWidget({ suppressed = false, onOpenChange }) {
   };
 
   if (hidden || reviewMode) return null;
+
+  if (router.pathname === "/" && homeSlot && phase === "collapsed") {
+    return createPortal(
+      <button type="button" className="home-chat-button" onClick={openPanel}
+        aria-label="Открыть чат с менеджером" title="Спросить об автомобиле">
+        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+          strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M7 3h10a5 5 0 0 1 5 5v6a5 5 0 0 1-5 5h-6l-6 3v-4a5 5 0 0 1-3-4V8a5 5 0 0 1 5-5Z" />
+          <path d="M7 9h10M7 13h6" />
+        </svg>
+      </button>,
+      homeSlot
+    );
+  }
 
   const showPanel = phase === "open";
   const showInviteBody = !hasThread && !loadingThread;
