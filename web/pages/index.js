@@ -7,6 +7,7 @@ import CatalogCardMedia from "../components/CatalogCardMedia";
 import CarTurnkeyPrice from "../components/CarTurnkeyPrice";
 import DealerOpenRequests from "../components/DealerOpenRequests";
 import HomeMobileSearch, { SearchIcon } from "../components/HomeMobileSearch";
+import BrandLogoMarquee from "../components/BrandLogoMarquee";
 import HomeVideoHero from "../components/HomeVideoHero";
 import HomeCarCard from "../components/HomeCarCard";
 import HomeCarShowcase from "../components/HomeCarShowcase";
@@ -21,7 +22,7 @@ import TelegramChannelSticky from "../components/TelegramChannelSticky";
 import RequestConfirmModal from "../components/RequestConfirmModal";
 import { fetchAuthMe, getStoredToken, resolveAuthSessionFailure } from "../lib/auth";
 import { listingCarHref, publicCarHref } from "../lib/carRoutes";
-import { LIST_PHOTO_LIMIT, MEDIA_WIDTH, mediaSrc } from "../lib/media";
+import { LIST_PHOTO_LIMIT, MEDIA_WIDTH } from "../lib/media";
 import { peekScrollRestoreTarget, isListingBackNavigation, saveListingReturnPath, markScrollRestoreTarget } from "../lib/listingNavigation";
 import { canCreateListings, isAdminRole, isStaffRole } from "../lib/roles";
 import { organizationAndWebSiteJsonLd, jsonLdScriptProps } from "../lib/schema";
@@ -93,15 +94,7 @@ function HomeBrands({ brands }) {
   return (
     <section className="home-brands" aria-label="Популярные марки">
       <h2>Популярные марки</h2>
-      <div className="home-brands__list">
-        {brands.map((brand) => (
-          <Link key={brand.id} href={`/catalog/${brand.slug}`} className="home-brands__item">
-            <img src={mediaSrc(brand.logo_storage_url)} alt="" width={48} height={48}
-              loading="lazy" decoding="async" onError={event => { event.currentTarget.hidden = true; }} />
-            <span>{brand.name}</span>
-          </Link>
-        ))}
-      </div>
+      <BrandLogoMarquee brands={brands} variant="home" />
     </section>
   );
 }
@@ -1469,6 +1462,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
     <form className="home-d-filters" onSubmit={onHeroFiltersSubmit}>
       <div className="home-d-filters__field">
         <SiteSelectDropdown
+          portal={!homePromoOn}
           className="site-dropdown--block"
           label="Марка"
           placeholder="Любая"
@@ -1486,6 +1480,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
       </div>
       <div className="home-d-filters__field">
         <SiteSelectDropdown
+          portal={!homePromoOn}
           className="site-dropdown--block"
           label="Модель"
           placeholder={heroModelsBusy ? "Загрузка…" : "Любая"}
@@ -1501,6 +1496,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
       </div>
       <div className="home-d-filters__field">
         <SiteSelectDropdown
+          portal={!homePromoOn}
           className="site-dropdown--block"
           label="Итого в Москве"
           placeholder="Любая"
@@ -1511,6 +1507,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
       </div>
       <div className="home-d-filters__field">
         <SiteSelectDropdown
+          portal={!homePromoOn}
           className="site-dropdown--block"
           label="Тип топлива"
           placeholder="Любая"

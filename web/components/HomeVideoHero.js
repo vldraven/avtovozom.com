@@ -26,20 +26,44 @@ const chapters = [
   },
 ];
 
+// Keyframes for the supplied 16:9 clips: progress, horizontal focus (%), height limit (vw).
+// The reverse clips follow the same framing backwards.
+const mobileFrames = [
+  [[0, 48, 90], [.35, 48, 90], [.74, 77, 90], [1, 77, 90]],
+  [[0, 77, 90], [.2, 92, 56.25], [.35, 70, 56.25], [.52, 72, 81], [.8, 30, 90], [1, 30, 90]],
+  [[0, 30, 90], [.15, 30, 90], [.47, 84, 90], [1, 88, 90]],
+  [[0, 88, 90], [.18, 88, 90], [.46, 60, 90], [.68, 87, 67], [.91, 91, 72], [1, 91, 72]],
+];
+
+function frameMobileVideo(layer, frames, progress) {
+  const end = frames.findIndex(([time], index) => index > 0 && time >= progress);
+  const [startTime, x, height] = frames[end - 1];
+  const [endTime, nextX, nextHeight] = frames[end];
+  const fraction = (progress - startTime) / (endTime - startTime);
+  layer.style.setProperty("--focus-x", (x + (nextX - x) * fraction) + "%");
+  layer.style.setProperty("--frame-height", (height + (nextHeight - height) * fraction) + "vw");
+}
+
 function useFilm(film, scene, reduced) {
   const [intro, setIntro] = useState("waiting");
 
   useEffect(() => {
     if (reduced === null) return;
     const layer = film.current;
+    const resetFrame = () => {
+      layer.style.removeProperty("--focus-x");
+      layer.style.removeProperty("--frame-height");
+    };
     if (reduced) {
+      resetFrame();
       setIntro("done");
       layer.replaceChildren();
       return;
     }
     const { from, to } = scene;
     const jump = Math.abs(to - from) > 1;
-    const name = !jump && to < from ? `s${from}r` : to ? `s${to}` : "intro";
+    const reverse = !jump && to < from;
+    const name = reverse ? `s${from}r` : to ? `s${to}` : "intro";
     const video = document.createElement("video");
     video.muted = true;
     video.playsInline = true;
@@ -51,8 +75,16 @@ function useFilm(film, scene, reduced) {
       clearTimeout(fallbackTimer);
       if (!disposed) setIntro("done");
     };
+    const mobile = window.matchMedia("(max-width: 1023px)");
+    const frame = () => {
+      if (disposed || !mobile.matches || !video.duration) return;
+      const progress = Math.min(1, Math.max(0, video.currentTime / video.duration));
+      frameMobileVideo(layer, mobileFrames[reverse ? from : to], reverse ? 1 - progress : progress);
+    };
     const show = () => {
-      if (!disposed) video.classList.add(styles.visible);
+      if (disposed) return;
+      frame();
+      video.classList.add(styles.visible);
     };
     const freeze = () => {
       if (disposed) return;
@@ -77,20 +109,23 @@ function useFilm(film, scene, reduced) {
         setIntro(phase => phase === "waiting" ? "playing" : phase);
         startTimer = setTimeout(play, 350);
       };
-      video.ontimeupdate = () => {
-        if (video.currentTime >= video.duration * .8) finishIntro();
-      };
       video.onended = finishIntro;
     } else {
       finishIntro();
       if (jump) video.onloadedmetadata = freeze;
       else video.onplaying = show;
     }
+    mobile.addEventListener("change", frame);
+    video.ontimeupdate = () => {
+      if (video.classList.contains(styles.visible)) frame();
+      if (opening && video.currentTime >= video.duration * .8) finishIntro();
+    };
     video.src = `/home-video/${name}.mp4`;
     // Keep the previous frame until the replacement has actually decoded.
     while (layer.childElementCount > 1) layer.firstChild.remove();
     layer.append(video);
     video.onerror = () => {
+      resetFrame();
       finishIntro();
       layer.replaceChildren();
     };
@@ -101,6 +136,7 @@ function useFilm(film, scene, reduced) {
 
     return () => {
       disposed = true;
+      mobile.removeEventListener("change", frame);
       clearTimeout(startTimer);
       clearTimeout(fallbackTimer);
       video.onloadeddata = video.ontimeupdate = video.onended = null;
@@ -230,7 +266,7 @@ export default function HomeVideoHero({ heroRef, reviewMode, children }) {
           <a className={styles.skip} href="#home-selection">К автомобилям ↓</a>
         </div>
       </div>
-      <div className="container home-only-desktop">{children}</div>
+      <div className={`container home-only-desktop ${styles.filters}`}>{children}</div>
     </section>
   );
 }
