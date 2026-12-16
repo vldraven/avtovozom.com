@@ -6,6 +6,7 @@ import { useRouter } from "next/router";
 import CatalogCardMedia from "../components/CatalogCardMedia";
 import CarTurnkeyPrice from "../components/CarTurnkeyPrice";
 import DealerOpenRequests from "../components/DealerOpenRequests";
+import HomeMobileSearch, { SearchIcon } from "../components/HomeMobileSearch";
 import HomeVideoHero from "../components/HomeVideoHero";
 import HomeCarCard from "../components/HomeCarCard";
 import HomeCarShowcase from "../components/HomeCarShowcase";
@@ -246,7 +247,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
   const [catalogCbrError, setCatalogCbrError] = useState(
     cacheSeed?.cbrError ?? initialData?.cbrError ?? null
   );
-  const [q, setQ] = useState("");
+  const searchDialog = useRef(null);
   const [catalogBrands, setCatalogBrands] = useState(
     cacheSeed?.brands ?? initialData?.brands ?? []
   );
@@ -437,16 +438,6 @@ export default function Home({ initialData = null, initialPromo = null }) {
     }
   }, [router.isReady, router.asPath, catalogBrands]);
 
-  function onSearchSubmit(e) {
-    e.preventDefault();
-    const qq = q.trim();
-    if (!qq) {
-      router.push("/catalog");
-      return;
-    }
-    router.push({ pathname: "/catalog", query: { q: qq } });
-  }
-
   function onHeroFiltersSubmit(e) {
     e.preventDefault();
     const fd = {
@@ -524,6 +515,40 @@ export default function Home({ initialData = null, initialPromo = null }) {
     : "Показать авто";
 
   const homePromoOn = placementEnabled(promoCampaign, "home_hero");
+  const desktopHeader = useRef(null);
+  const mobileHeader = useRef(null);
+  const videoHero = useRef(null);
+  const [overFilm, setOverFilm] = useState(true);
+
+  useEffect(() => {
+    const hero = videoHero.current;
+    if (!hero) return;
+    const main = hero.parentElement;
+    const desktop = desktopHeader.current;
+    const mobile = mobileHeader.current;
+    let visibility;
+    const syncHeader = () => {
+      // The visible header includes safe-area padding in the installed app.
+      const height = desktop.offsetHeight || mobile.offsetHeight;
+      main.style.setProperty("--home-header-height", height + "px");
+      visibility?.disconnect();
+      if (!desktop.offsetHeight) return;
+      visibility = new IntersectionObserver(([entry]) => setOverFilm(entry.isIntersecting), {
+        // Touching the bottom edge of the header still counts as intersecting.
+        rootMargin: `-${height + 1}px 0px 0px`,
+      });
+      visibility.observe(hero);
+    };
+    const resize = new ResizeObserver(syncHeader);
+    resize.observe(desktop);
+    resize.observe(mobile);
+    return () => {
+      resize.disconnect();
+      visibility?.disconnect();
+      main.style.removeProperty("--home-header-height");
+    };
+  }, [homePromoOn]);
+
   const homePromoAccent = promoCampaign?.accent_color || "#d9f43a";
   const homePromoHref = promoCtaHref(promoCampaign);
   const homePromoTitleLines = promoTitleLines(promoCampaign);
@@ -1521,7 +1546,8 @@ export default function Home({ initialData = null, initialPromo = null }) {
         <script {...jsonLdScriptProps(organizationAndWebSiteJsonLd())}></script>
       </Head>
       <div className="layout layout--home">
-      <header className="site-header site-header--home">
+      <header ref={desktopHeader} className={`site-header site-header--home${homePromoOn ? "" : " home-film-header"}`}
+        data-over-film={!homePromoOn && overFilm}>
         {/* —— Mobile header —— */}
         <div className="container site-header__inner home-only-mobile">
           <button
@@ -1572,7 +1598,7 @@ export default function Home({ initialData = null, initialPromo = null }) {
 
         {/* —— Desktop header (mockup 36) —— */}
         <div className="container site-header__inner home-d-header home-only-desktop">
-          <SiteLogo />
+          <SiteLogo variant={!homePromoOn && overFilm ? "light" : "default"} />
           <nav className="home-d-nav" aria-label="Основная навигация">
             <Link href="/catalog">Каталог</Link>
             <Link href="/customs-calculator">Калькулятор</Link>
@@ -1662,9 +1688,15 @@ export default function Home({ initialData = null, initialPromo = null }) {
       </header>
 
       <main className={`site-main site-main--home${homePromoOn ? "" : " home-with-film"}`}>
-        <div className="home-m-top home-only-mobile">
+        <div ref={mobileHeader} className="home-m-top home-only-mobile">
           <div className="home-m-top__row">
-            <SiteLogo className="home-m-top__logo" />
+            <SiteLogo className="home-m-top__logo" variant={homePromoOn ? "default" : "light"} />
+            {!homePromoOn && (
+              <button type="button" className="home-search-trigger" aria-label="Открыть поиск"
+                aria-haspopup="dialog" onClick={() => searchDialog.current.showModal()}>
+                <SearchIcon />
+              </button>
+            )}
             <div id="home-chat-slot" />
             {!token ? (
               reviewMode ? null : (
@@ -1679,27 +1711,10 @@ export default function Home({ initialData = null, initialPromo = null }) {
               </div>
             )}
           </div>
-          <form className="home-m-search" onSubmit={onSearchSubmit} role="search">
-            <span className="home-m-search__icon" aria-hidden>
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-                <circle cx="11" cy="11" r="6.5" stroke="currentColor" strokeWidth="1.7" />
-                <path d="m16 16 4 4" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-              </svg>
-            </span>
-            <input
-              className="home-m-search__input"
-              name="q"
-              enterKeyHint="search"
-              placeholder="Марка, модель или VIN"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              autoComplete="off"
-              aria-label="Поиск по каталогу"
-            />
-          </form>
+          <HomeMobileSearch dialogRef={searchDialog} tree={catalogTree} popularBrands={popularBrands} inline={homePromoOn} />
         </div>
         {!homePromoOn && (
-          <HomeVideoHero reviewMode={reviewMode}>
+          <HomeVideoHero heroRef={videoHero} reviewMode={reviewMode}>
             {desktopFilters}
           </HomeVideoHero>
         )}

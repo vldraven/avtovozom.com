@@ -6,7 +6,7 @@ import styles from "./HomeVideoHero.module.css";
 const chapters = [
   {
     label: "Подбор",
-    title: "Авто из Китая напрямую от дилеров — легко с Автовозом",
+    title: ["Авто из Китая", "напрямую от дилеров —", "легко с Автовозом"],
     description: "Подберём у проверенных зарубежных дилеров варианты автомобилей с учётом ваших пожеланий и бюджета",
   },
   {
@@ -27,9 +27,13 @@ const chapters = [
 ];
 
 function useFilm(film, scene, reduced) {
+  const [intro, setIntro] = useState("waiting");
+
   useEffect(() => {
+    if (reduced === null) return;
     const layer = film.current;
     if (reduced) {
+      setIntro("done");
       layer.replaceChildren();
       return;
     }
@@ -40,7 +44,13 @@ function useFilm(film, scene, reduced) {
     video.muted = true;
     video.playsInline = true;
     video.preload = "auto";
+    const opening = name === "intro" && !jump && window.matchMedia("(min-width: 1024px)").matches;
     let disposed = false;
+    let startTimer, fallbackTimer;
+    const finishIntro = () => {
+      clearTimeout(fallbackTimer);
+      if (!disposed) setIntro("done");
+    };
     const show = () => {
       if (!disposed) video.classList.add(styles.visible);
     };
@@ -53,36 +63,61 @@ function useFilm(film, scene, reduced) {
       video.onseeked = show;
       video.currentTime = Math.max(0, video.duration - 0.04);
     };
-    if (jump) {
-      video.onloadedmetadata = freeze;
+    const play = () => video.play().catch(() => {
+      finishIntro();
+      freeze();
+    });
+    if (opening) {
+      // Open on a decoded frame. Never keep the copy hidden if loading stalls.
+      fallbackTimer = setTimeout(finishIntro, 1800);
+      video.onloadeddata = () => {
+        clearTimeout(fallbackTimer);
+        fallbackTimer = setTimeout(finishIntro, 6500);
+        show();
+        setIntro(phase => phase === "waiting" ? "playing" : phase);
+        startTimer = setTimeout(play, 350);
+      };
+      video.ontimeupdate = () => {
+        if (video.currentTime >= video.duration * .8) finishIntro();
+      };
+      video.onended = finishIntro;
     } else {
-      video.onplaying = show;
+      finishIntro();
+      if (jump) video.onloadedmetadata = freeze;
+      else video.onplaying = show;
     }
     video.src = `/home-video/${name}.mp4`;
     // Keep the previous frame until the replacement has actually decoded.
     while (layer.childElementCount > 1) layer.firstChild.remove();
     layer.append(video);
-    video.onerror = () => layer.replaceChildren();
+    video.onerror = () => {
+      finishIntro();
+      layer.replaceChildren();
+    };
     video.ontransitionend = () => {
       if (!disposed) layer.replaceChildren(video);
     };
-    if (!jump) video.play().catch(freeze);
+    if (!jump && !opening) play();
 
     return () => {
       disposed = true;
+      clearTimeout(startTimer);
+      clearTimeout(fallbackTimer);
+      video.onloadeddata = video.ontimeupdate = video.onended = null;
       video.pause();
       video.onerror = video.ontransitionend = video.onplaying = video.onloadedmetadata = video.onseeked = null;
       if (!video.classList.contains(styles.visible)) video.remove();
     };
   }, [film, scene, reduced]);
+  return intro;
 }
 
-export default function HomeVideoHero({ reviewMode, children }) {
+export default function HomeVideoHero({ heroRef, reviewMode, children }) {
   const stage = useRef(null);
   const lastWheel = useRef(-Infinity);
   const film = useRef(null);
   const [scene, setScene] = useState({ from: 0, to: 0 });
-  const [reduced, setReduced] = useState(true);
+  const [reduced, setReduced] = useState(null);
   const current = scene.to;
   const select = (to) => setScene(prev => prev.to === to ? prev : { from: prev.to, to });
 
@@ -94,7 +129,7 @@ export default function HomeVideoHero({ reviewMode, children }) {
     return () => media.removeEventListener("change", sync);
   }, []);
 
-  useFilm(film, scene, reduced);
+  const intro = useFilm(film, scene, reduced);
 
   useEffect(() => {
     const node = stage.current;
@@ -127,22 +162,25 @@ export default function HomeVideoHero({ reviewMode, children }) {
     if (chapters[next]) select(next);
   };
   const stepKey = (event) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
+    const direction = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[event.key];
+    if (!direction) return;
     const buttons = event.currentTarget.querySelectorAll("button");
     const index = Array.from(buttons).indexOf(event.target);
     if (index < 0) return;
     event.preventDefault();
-    const next = (index + (event.key === "ArrowRight" ? 1 : -1) + buttons.length) % buttons.length;
+    const next = (index + direction + buttons.length) % buttons.length;
     buttons[next].focus();
     select(next);
   };
 
   return (
-    <section className={styles.hero} aria-label="Путь автомобиля из Китая">
-      <div className={styles.stage} ref={stage}
+    <section ref={heroRef} className={styles.hero} aria-label="Путь автомобиля из Китая">
+      <div className={styles.stage} ref={stage} data-intro={intro}
         onTouchStart={event => { touch.current = event.touches.length === 1 ? event.touches[0] : null; }}
         onTouchEnd={swipe}>
-        <div className={styles.film} ref={film} aria-hidden="true" />
+        <div className={styles.media} aria-hidden="true">
+          <div className={styles.film} ref={film} />
+        </div>
         <div className={`container ${styles.content}`}>
           <div className={styles.copy} aria-live="polite" aria-atomic="true">
             {chapters.map(({ label, title, description }, index) => {
@@ -150,13 +188,17 @@ export default function HomeVideoHero({ reviewMode, children }) {
               const Heading = active ? "h1" : "div";
               return (
                 <div key={label} aria-hidden={!active} className={styles.chapter}>
-                  <Heading className={`home-d-hero__title ${styles.title}`}>{title}</Heading>
+                  <Heading className={`home-d-hero__title ${styles.title}`}>
+                    {Array.isArray(title) ? title.map((line, i) => (
+                      <span key={line} className={styles.line}><span>{i > 0 && " "}{line}</span></span>
+                    )) : title}
+                  </Heading>
                   <p className="home-d-hero__subtitle">{description}</p>
                 </div>
               );
             })}
           </div>
-          <div className="home-only-desktop">
+          <div className={`home-only-desktop ${styles.details}`}>
             <div className={styles.actions}>
               <Link href="/catalog" className="btn btn-primary">Перейти в каталог</Link>
               {!reviewMode && (
@@ -181,11 +223,11 @@ export default function HomeVideoHero({ reviewMode, children }) {
             {chapters.map(({ label }, index) => (
               <button type="button" key={label} aria-label={`Шаг ${index + 1}. ${label}`} aria-current={index === current ? "step" : undefined}
                 onClick={() => select(index)}>
-                <span>0{index + 1}</span> {label}
+                <span className={styles.label}><span className={styles.number}>0{index + 1}</span> {label}</span>
               </button>
             ))}
-            <a href="#home-selection">К автомобилям ↓</a>
           </nav>
+          <a className={styles.skip} href="#home-selection">К автомобилям ↓</a>
         </div>
       </div>
       <div className="container home-only-desktop">{children}</div>
