@@ -73,6 +73,7 @@ services:
       - "127.0.0.1:8000:8000"
     volumes:
       - ./media:/app/media
+      - garage_private:/app/private-garage
     # Если процесс «жив» но глух (RST / 100% CPU) — autoheal перезапустит контейнер.
     healthcheck:
       test:
@@ -179,3 +180,4 @@ services:
 
 volumes:
   postgres_data:
+  garage_private:
