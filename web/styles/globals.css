@@ -11409,9 +11409,9 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
 }
 
 .home-brands__item {
-  flex: 1 0 88px;
-  min-width: max-content;
-  max-width: 124px;
+  /* WebKit must include the tile minimum when measuring each half of the loop. */
+  flex: 1 0 auto;
+  min-width: 88px;
   display: flex;
   flex-direction: column;
   align-items: center;
