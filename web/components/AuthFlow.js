@@ -12,6 +12,18 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SEC = 60;
 
+function formatApiDetail(detail, fallback) {
+  if (!detail) return fallback;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item) => (typeof item === "string" ? item : item?.msg || ""))
+      .filter(Boolean);
+    return parts.join("; ") || fallback;
+  }
+  return fallback;
+}
+
 function AuthOtpCells({ value, onChange, disabled = false, autoFocus = false }) {
   const refs = useRef([]);
   const digits = Array.from({ length: OTP_LENGTH }, (_, i) => value[i] || "");
@@ -319,7 +331,7 @@ export default function AuthFlow({
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(body.detail || "Не удалось отправить ссылку восстановления");
+        setError(formatApiDetail(body.detail, "Не удалось отправить ссылку восстановления"));
         return;
       }
       setResetSentEmail(email);

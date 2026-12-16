@@ -6,9 +6,29 @@ import { useSiteMode } from "../lib/siteMode";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-export default function ResetPasswordPage() {
+function formatApiDetail(detail, fallback) {
+  if (!detail) return fallback;
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail
+      .map((item) => (typeof item === "string" ? item : item?.msg || ""))
+      .filter(Boolean);
+    return parts.join("; ") || fallback;
+  }
+  return fallback;
+}
+
+export async function getServerSideProps(context) {
+  const raw = context.query?.token;
+  const token = typeof raw === "string" ? raw : Array.isArray(raw) ? raw[0] || "" : "";
+  return { props: { initialToken: token } };
+}
+
+export default function ResetPasswordPage({ initialToken = "" }) {
   const router = useRouter();
-  const token = typeof router.query.token === "string" ? router.query.token : "";
+  const tokenFromQuery = typeof router.query.token === "string" ? router.query.token : "";
+  const token = tokenFromQuery || initialToken;
+  const tokenReady = Boolean(initialToken) || router.isReady;
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
@@ -32,7 +52,7 @@ export default function ResetPasswordPage() {
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(body.detail || "Ссылка недействительна или устарела");
+        setError(formatApiDetail(body.detail, "Ссылка недействительна или устарела"));
         return;
       }
       setMessage(body.message || "Пароль обновлён.");
@@ -49,18 +69,28 @@ export default function ResetPasswordPage() {
         <div className="container page-narrow page-narrow--auth">
           <header className="auth-page-hero">
             <h1 className="section-title auth-page-hero__title">Создать новый пароль</h1>
-              <p className="auth-page-hero__lead muted">
-                Задайте надёжный пароль — минимум 8 символов. Ссылка пришла на email аккаунта, чтобы
-                выполнить ваш запрос на восстановление.
-              </p>
+            <p className="auth-page-hero__lead muted">
+              Задайте надёжный пароль — минимум 8 символов. Ссылка пришла на email аккаунта, чтобы
+              выполнить ваш запрос на восстановление.
+            </p>
           </header>
           {message ? <div className="alert alert--success">{message}</div> : null}
           {error ? <div className="alert alert--danger">{error}</div> : null}
-          {reviewMode ? null : !token ? (
+          {reviewMode ? null : !tokenReady ? (
+            <div className="panel auth-panel">
+              <p className="muted">Проверяем ссылку…</p>
+            </div>
+          ) : !token ? (
             <div className="panel auth-panel">
               <p className="muted">Ссылка восстановления некорректна или устарела.</p>
               <Link href="/auth?mode=forgot" className="btn btn-primary">
                 Запросить новую ссылку
+              </Link>
+            </div>
+          ) : message ? (
+            <div className="panel auth-panel form-stack form-stack--tight">
+              <Link href="/auth" className="btn btn-primary">
+                Войти с новым паролем
               </Link>
             </div>
           ) : (

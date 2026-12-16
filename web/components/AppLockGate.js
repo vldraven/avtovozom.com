@@ -160,6 +160,12 @@ export default function AppLockGate({ children }) {
     }
   }
 
+  function forgotPassword() {
+    clearToken({ logout: true });
+    setLocked(false);
+    router.replace("/auth?mode=forgot");
+  }
+
   return (
     <div className="app-lock">
       <div className="app-lock__card">
@@ -223,6 +229,9 @@ export default function AppLockGate({ children }) {
         ) : null}
         <button type="button" className="app-lock__password" onClick={passwordLogin}>
           Войти по паролю
+        </button>
+        <button type="button" className="app-lock__password" onClick={forgotPassword}>
+          Забыли пароль?
         </button>
       </div>
     </div>
