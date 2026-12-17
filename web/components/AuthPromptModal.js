@@ -1,5 +1,6 @@
 import { useRouter } from "next/router";
 import { useEffect, useState } from "react";
+import { createPortal } from "react-dom";
 
 import AuthFlow from "./AuthFlow";
 
@@ -24,15 +25,18 @@ export default function AuthPromptModal({
     if (!open) setStep("gate");
   }, [open]);
 
-  if (!open) return null;
+  if (!open || typeof document === "undefined") return null;
 
   const next =
     nextPath ||
     (typeof router.asPath === "string" && router.asPath ? router.asPath : "/");
 
-  return (
+  // Избранное бывает внутри ссылки на автомобиль. Вынесем окно за пределы
+  // карточки и не передадим нажатия по форме и PIN родительской ссылке.
+  return createPortal(
     <div
       className="modal-overlay auth-prompt-overlay"
+      onClick={(e) => e.stopPropagation()}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -95,6 +99,7 @@ export default function AuthPromptModal({
           />
         </div>
       )}
-    </div>
+    </div>,
+    document.querySelector(".app-chrome") || document.body
   );
 }
