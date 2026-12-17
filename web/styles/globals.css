@@ -7593,6 +7593,21 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
   color: var(--color-muted);
 }
 
+.auth-card .pd-consent input {
+  width: 1.125rem;
+  height: 1.125rem;
+  margin: 0.06rem 0 0;
+  cursor: pointer;
+}
+
+.auth-card .pd-consent a,
+.auth-card .auth-reset-disclaimer a,
+.auth-switch-hint a {
+  color: #036295;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
 .auth-actions--stack {
   display: flex;
   flex-direction: column;

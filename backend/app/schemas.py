@@ -1080,6 +1080,33 @@ class LoginIn(BaseModel):
     device_name: str | None = None
 
 
+class LoginOtpStartIn(BaseModel):
+    email: str = Field(max_length=255)
+    pd_consent: bool = Field(default=False, strict=True)
+    consent_version: str = ""
+
+
+class LoginOtpVerifyIn(BaseModel):
+    email: str = Field(max_length=255)
+    terms_accepted: bool = Field(default=False, strict=True)
+    code: str = Field(pattern=r"^[0-9]{6}$")
+    device_name: str | None = None
+
+
+class OtpProfileRequired(BaseModel):
+    profile_required: Literal[True] = True
+    setup_token: str
+
+
+class OtpProfileIn(BaseModel):
+    setup_token: str = Field(min_length=32, max_length=128)
+    full_name: str = Field(max_length=128)
+    phone: str = Field(max_length=32)
+    pd_consent: bool = Field(strict=True)
+    consent_version: str = ""
+    device_name: str | None = None
+
+
 class TokenOut(BaseModel):
     access_token: str
     refresh_token: str | None = None

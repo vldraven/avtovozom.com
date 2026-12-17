@@ -1,28 +1,16 @@
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 
-import PdConsentFields from "./PdConsentCheckbox";
-import { processingConsentFields } from "../lib/pdConsent";
-import { useSiteMode } from "../lib/siteMode";
 import PinSetupPanel from "./PinSetupPanel";
+import Link from "next/link";
+import { useSiteMode } from "../lib/siteMode";
+import { AUTH_CONSENT_VERSION } from "../lib/pdConsent";
+import { COMPANY } from "../lib/companyInfo";
 import SiteLogo from "./SiteLogo";
 import { saveToken } from "../lib/auth";
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 const OTP_LENGTH = 6;
 const RESEND_COOLDOWN_SEC = 60;
-
-function formatApiDetail(detail, fallback) {
-  if (!detail) return fallback;
-  if (typeof detail === "string") return detail;
-  if (Array.isArray(detail)) {
-    const parts = detail
-      .map((item) => (typeof item === "string" ? item : item?.msg || ""))
-      .filter(Boolean);
-    return parts.join("; ") || fallback;
-  }
-  return fallback;
-}
 
 function AuthOtpCells({ value, onChange, disabled = false, autoFocus = false }) {
   const refs = useRef([]);
@@ -112,7 +100,7 @@ function formatResendTimer(totalSec) {
  * Полный поток: вход / регистрация / OTP / forgot / PIN.
  * @param {{
  *   variant?: "page" | "modal",
- *   initialMode?: "login" | "register" | "forgot",
+ *   initialMode?: "login" | "password" | "register" | "forgot",
  *   nextUrl?: string,
  *   onClose?: () => void,
  *   onComplete?: (nextUrl: string) => void,
@@ -131,15 +119,17 @@ export default function AuthFlow({
 }) {
   const [mode, setMode] = useState(initialMode);
   const [loginIdentifier, setLoginIdentifier] = useState("");
+  const { reviewMode } = useSiteMode();
+  const [emailConsent, setEmailConsent] = useState(false);
+  const byPassword = reviewMode || mode === "password";
   const [loginPassword, setLoginPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
-  const [regEmail, setRegEmail] = useState("");
+  const [setupToken, setSetupToken] = useState("");
   const [regPhone, setRegPhone] = useState("");
   const [regName, setRegName] = useState("");
-  const [regCode, setRegCode] = useState("");
+  const [otpCode, setOtpCode] = useState("");
   const [resetEmail, setResetEmail] = useState("");
   const [resetSentEmail, setResetSentEmail] = useState("");
-  const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [codeSent, setCodeSent] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -147,38 +137,33 @@ export default function AuthFlow({
   const [resendAt, setResendAt] = useState(0);
   const [resendLeft, setResendLeft] = useState(0);
   const [pdConsent, setPdConsent] = useState(false);
-  const [termsAccepted, setTermsAccepted] = useState(false);
-  const { reviewMode } = useSiteMode();
 
   useEffect(() => {
-    setMode(initialMode);
-  }, [initialMode]);
-
-  useEffect(() => {
-    if (reviewMode && mode !== "login" && !pinSetupRequired) {
-      setMode("login");
-      setError("");
-      setMessage("");
-    }
-  }, [reviewMode, mode, pinSetupRequired]);
+    setMode(reviewMode ? "password" : initialMode);
+    setEmailConsent(false);
+    clearProfile();
+    setCodeSent(false);
+    setOtpCode("");
+  }, [initialMode, reviewMode]);
 
   useEffect(() => {
     onModeChange?.(mode);
   }, [mode, onModeChange]);
 
   useEffect(() => {
-    if (!resendAt) {
+    if (!resendAt || !codeSent) {
       setResendLeft(0);
       return undefined;
     }
     const tick = () => {
       const left = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
       setResendLeft(left);
+      if (!left) window.clearInterval(id);
     };
+    const id = window.setInterval(tick, 1000);
     tick();
-    const id = window.setInterval(tick, 250);
     return () => window.clearInterval(id);
-  }, [resendAt]);
+  }, [resendAt, codeSent]);
 
   function finish(url = nextUrl) {
     if (onComplete) onComplete(url);
@@ -192,30 +177,37 @@ export default function AuthFlow({
     window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }
 
-  function goRegister() {
-    setMode("register");
-    setError("");
-    setMessage("");
+  function clearProfile() {
+    setSetupToken("");
+    setRegName("");
+    setRegPhone("");
+    setPdConsent(false);
+  }
+
+  function switchLogin(usePassword) {
+    const nextMode = usePassword ? "password" : "login";
+    setMode(nextMode);
+    replaceQuery(nextMode);
+    setEmailConsent(false);
     setCodeSent(false);
-    setRegCode("");
-    replaceQuery("register");
+    setOtpCode("");
+    setLoginPassword("");
+    setShowPassword(false);
+    setError("");
+    if (!usePassword && !loginIdentifier.includes("@")) setLoginIdentifier("");
   }
 
   function goLogin() {
-    setMode("login");
+    clearProfile();
+    switchLogin(false);
     setResetSentEmail("");
-    setError("");
-    setMessage("");
-    setCodeSent(false);
-    setRegCode("");
-    replaceQuery("login");
   }
 
   function goForgot() {
     setMode("forgot");
+    if (loginIdentifier.includes("@")) setResetEmail(loginIdentifier.trim());
     setResetSentEmail("");
     setError("");
-    setMessage("");
     replaceQuery("forgot");
   }
 
@@ -223,96 +215,72 @@ export default function AuthFlow({
     setResendAt(Date.now() + RESEND_COOLDOWN_SEC * 1000);
   }
 
-  async function login() {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      const res = await fetch(`${API_URL}/auth/login`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: loginIdentifier.trim(),
-          password: loginPassword,
-          device_name: typeof navigator !== "undefined" ? navigator.userAgent.slice(0, 120) : "",
-        }),
-      });
-      if (!res.ok) {
-        const txt = await res.text();
-        setError(txt || "Ошибка входа");
-        return;
-      }
-      const data = await res.json();
-      saveToken(data.access_token, data.refresh_token);
-      if (data.refresh_token) {
-        setPinSetupRequired(true);
-      } else {
-        finish(nextUrl);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function startRegister({ resend = false } = {}) {
-    if (!pdConsent || !termsAccepted) {
-      setError("Отметьте согласие на обработку данных и отдельно — пользовательское соглашение.");
-      return;
+  async function login({ resend = false } = {}) {
+    if (busy) return;
+    const requestingCode = !setupToken && !byPassword && (!codeSent || resend);
+    const device_name = navigator.userAgent.slice(0, 120);
+    const email = loginIdentifier.trim();
+    let path;
+    let payload;
+    if (setupToken) {
+      path = "/auth/login/otp/profile";
+      payload = {
+        setup_token: setupToken,
+        full_name: regName.trim(),
+        phone: regPhone.trim(),
+        pd_consent: pdConsent,
+        consent_version: AUTH_CONSENT_VERSION,
+        device_name,
+      };
+    } else if (byPassword) {
+      path = "/auth/login";
+      payload = { email, password: loginPassword, device_name };
+    } else if (requestingCode) {
+      path = "/auth/login/otp/start";
+      if (!emailConsent || !email) return;
+      payload = { email, pd_consent: emailConsent, consent_version: AUTH_CONSENT_VERSION };
+    } else {
+      path = "/auth/login/otp/verify";
+      payload = { email, code: otpCode, terms_accepted: true, device_name };
     }
     setBusy(true);
     setError("");
-    setMessage("");
     try {
-      const res = await fetch(`${API_URL}/auth/register/start`, {
+      const res = await fetch(`${API_URL}${path}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          email: regEmail.trim().toLowerCase(),
-          phone: regPhone.trim(),
-          full_name: regName.trim(),
-          ...processingConsentFields(),
-        }),
+        body: JSON.stringify(payload),
       });
-      if (!res.ok) {
-        const txt = await res.text();
-        setError(txt || "Не удалось отправить код");
-        return;
-      }
-      setCodeSent(true);
-      startResendCooldown();
-      if (!resend) setRegCode("");
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function verifyRegister() {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    try {
-      const res = await fetch(`${API_URL}/auth/register/verify`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email: regEmail.trim().toLowerCase(), code: regCode.trim() }),
-      });
-      if (!res.ok) {
-        const txt = await res.text();
-        setError(txt || "Неверный код");
-        return;
-      }
       const data = await res.json().catch(() => ({}));
-      if (data.access_token) {
-        saveToken(data.access_token, data.refresh_token);
-        if (data.refresh_token) {
-          setPinSetupRequired(true);
-          return;
-        }
+      if (!res.ok) {
+        if (setupToken && res.status === 401) goLogin();
+        if (byPassword && res.status === 401) setError("Проверьте email или телефон и пароль.");
+        else setError(typeof data.detail === "string" ? data.detail : "Не удалось войти. Попробуйте ещё раз.");
+        return;
       }
-      setMessage(data.message || "Регистрация завершена. Временный пароль отправлен вам на email.");
-      setLoginIdentifier(regEmail.trim().toLowerCase());
-      setCodeSent(false);
-      goLogin();
+      if (requestingCode) {
+        setOtpCode("");
+        setCodeSent(true);
+        startResendCooldown();
+        return;
+      }
+      if (data.profile_required && data.setup_token) {
+        setSetupToken(data.setup_token);
+        setCodeSent(false);
+        setOtpCode("");
+        setResendAt(0);
+        return;
+      }
+      if (!data.access_token) {
+        setError("Не удалось войти. Попробуйте ещё раз.");
+        return;
+      }
+      clearProfile();
+      saveToken(data.access_token, data.refresh_token);
+      if (data.refresh_token) setPinSetupRequired(true);
+      else finish(nextUrl);
+    } catch {
+      setError("Не удалось связаться с сервером. Попробуйте ещё раз.");
     } finally {
       setBusy(false);
     }
@@ -322,7 +290,6 @@ export default function AuthFlow({
     const email = resetEmail.trim().toLowerCase();
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       const res = await fetch(`${API_URL}/auth/password-reset/start`, {
         method: "POST",
@@ -331,7 +298,7 @@ export default function AuthFlow({
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok) {
-        setError(formatApiDetail(body.detail, "Не удалось отправить ссылку восстановления"));
+        setError(body.detail || "Не удалось отправить ссылку восстановления");
         return;
       }
       setResetSentEmail(email);
@@ -340,26 +307,22 @@ export default function AuthFlow({
     }
   }
 
-  const showTabs = !pinSetupRequired && !codeSent;
-  const otpView = !pinSetupRequired && mode === "register" && codeSent;
-  const title =
-    pinSetupRequired
-      ? null
-      : mode === "forgot"
-        ? "Восстановление пароля"
-        : otpView
-          ? "Подтвердите email"
-          : mode === "register"
-            ? "Регистрация"
-            : "Вход";
-  const lead =
-    pinSetupRequired
-      ? null
-      : mode === "forgot"
-        ? "Укажите email — пришлём ссылку для сброса пароля."
-        : otpView
-          ? `Отправили код на ${regEmail.trim().toLowerCase() || "ваш email"}.`
-          : "Избранное, заказ отчетов, чаты по сделке и личный кабинет";
+  const otpView = !pinSetupRequired && codeSent;
+  let title = "Вход или регистрация";
+  let lead = "Пришлём код на email. Если аккаунта ещё нет, создадим его после подтверждения почты.";
+  if (mode === "forgot") {
+    title = "Восстановление пароля";
+    lead = "Пришлём на email ссылку для создания пароля. Она действует 30 минут. Никому её не пересылайте.";
+  } else if (setupToken) {
+    title = "Заполните профиль";
+    lead = `Почта ${loginIdentifier.trim()} подтверждена. Как к вам обращаться и по какому номеру связаться?`;
+  } else if (otpView) {
+    title = "Код из письма";
+    lead = `Введите код из письма на ${loginIdentifier.trim()}. Он действует 10 минут. Никому его не сообщайте.`;
+  } else if (byPassword) {
+    title = "Вход по паролю";
+    lead = "Введите email или телефон и пароль от существующего аккаунта.";
+  }
 
   const isModal = variant === "modal";
 
@@ -383,39 +346,10 @@ export default function AuthFlow({
         </div>
       ) : null}
 
-      {otpView ? (
-        <button type="button" className="auth-card__back" onClick={() => setCodeSent(false)}>
-          ← Назад
+      {!pinSetupRequired && (codeSent || setupToken || mode === "forgot") ? (
+        <button type="button" className="auth-card__back" disabled={busy} onClick={goLogin}>
+          ← {mode === "forgot" ? "Назад" : "Изменить email"}
         </button>
-      ) : null}
-
-      {mode === "forgot" && !pinSetupRequired ? (
-        <button type="button" className="auth-card__back" onClick={goLogin}>
-          ← Назад
-        </button>
-      ) : null}
-
-      {showTabs && !reviewMode ? (
-        <div className="auth-tabs" role="tablist" aria-label="Вход или регистрация">
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "login" || mode === "forgot"}
-            className={`auth-tabs__tab${mode === "login" || mode === "forgot" ? " auth-tabs__tab--active" : ""}`}
-            onClick={goLogin}
-          >
-            Вход
-          </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={mode === "register"}
-            className={`auth-tabs__tab${mode === "register" ? " auth-tabs__tab--active" : ""}`}
-            onClick={goRegister}
-          >
-            Регистрация
-          </button>
-        </div>
       ) : null}
 
       {!pinSetupRequired && title ? (
@@ -427,16 +361,15 @@ export default function AuthFlow({
         </header>
       ) : null}
 
-      {message ? <div className="alert alert--success">{message}</div> : null}
-      {error ? <div className="alert alert--danger">{error}</div> : null}
+      {error ? <div className="alert alert--danger" role="alert">{error}</div> : null}
 
-            {pinSetupRequired ? (
+      {pinSetupRequired ? (
         <div className="panel panel--pin-setup">
-          <PinSetupPanel onComplete={() => finish(nextUrl)} onSkip={() => finish(nextUrl)} />
+          <PinSetupPanel hideStepLabel onComplete={() => finish(nextUrl)} onSkip={() => finish(nextUrl)} />
         </div>
       ) : null}
 
-      {!pinSetupRequired && mode === "login" ? (
+      {!pinSetupRequired && mode !== "forgot" && !setupToken && !codeSent ? (
         <div className="auth-panel">
           <form
             className="form-stack form-stack--tight"
@@ -447,62 +380,74 @@ export default function AuthFlow({
             }}
           >
             <label className="auth-field">
-              <span className="auth-field__label">Email или телефон</span>
+              <span className="auth-field__label">{byPassword ? "Email или телефон" : "Email"}</span>
               <input
                 className="input"
                 name="username"
-                placeholder="Email или телефон"
-                type="text"
-                autoComplete="username"
+                placeholder={byPassword ? "Email или телефон" : "name@example.com"}
+                type={byPassword ? "text" : "email"}
+                required
+                disabled={busy}
+                autoComplete={byPassword ? "username" : "email"}
                 value={loginIdentifier}
-                onChange={(e) => setLoginIdentifier(e.target.value)}
+                onChange={(e) => {
+                  setEmailConsent(false);
+                  setLoginIdentifier(e.target.value);
+                }}
               />
             </label>
-            <label className="auth-field">
-              <span className="auth-field__label">Пароль</span>
-              <div className="auth-password">
-                <input
-                  className="input auth-password__input"
-                  name="password"
-                  placeholder="Пароль"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  value={loginPassword}
-                  onChange={(e) => setLoginPassword(e.target.value)}
-                />
-                <button
-                  type="button"
-                  className="auth-password__toggle"
-                  onClick={() => setShowPassword((v) => !v)}
-                >
-                  {showPassword ? "Скрыть" : "Показать"}
-                </button>
-              </div>
-            </label>
+            {byPassword ? (
+              <label className="auth-field">
+                <span className="auth-field__label">Пароль</span>
+                <div className="auth-password">
+                  <input
+                    className="input auth-password__input"
+                    name="password"
+                    placeholder="Пароль"
+                    type={showPassword ? "text" : "password"}
+                    required
+                    disabled={busy}
+                    autoComplete="current-password"
+                    value={loginPassword}
+                    onChange={(e) => setLoginPassword(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="auth-password__toggle"
+                    onClick={() => setShowPassword((v) => !v)}
+                  >
+                    {showPassword ? "Скрыть" : "Показать"}
+                  </button>
+                </div>
+              </label>
+            ) : (
+              <label className="pd-consent">
+                <input type="checkbox" required disabled={busy} checked={emailConsent}
+                  onChange={(e) => setEmailConsent(e.target.checked)} />
+                <span>
+                  Даю согласие на обработку email для входа и регистрации.{" "}
+                  <a href="/consent#auth" target="_blank" rel="noopener noreferrer">Текст согласия</a>
+                </span>
+              </label>
+            )}
             <div className="toolbar auth-actions">
-              <button type="submit" className="btn btn-primary auth-submit-wide" disabled={busy}>
-                Войти
+              <button type="submit" className="btn btn-primary auth-submit-wide"
+                disabled={busy || (!byPassword && (!emailConsent || !loginIdentifier.trim()))}>
+                {byPassword ? "Войти" : "Получить код"}
               </button>
             </div>
-            <p className="auth-reset-disclaimer">
-              Вход использует данные уже созданного аккаунта. Обработка описана в{" "}
-              <Link href="/privacy">политике</Link>.
-            </p>
-            {!reviewMode ? (
-            <p className="auth-reset-disclaimer">
-              Забыли пароль?{" "}
-              <button type="button" className="auth-reset-disclaimer__link" onClick={goForgot}>
-                Восстановить
+            {!reviewMode && (
+              <button type="button" className="btn btn-secondary auth-submit-wide" disabled={busy} onClick={() => switchLogin(!byPassword)}>
+                {byPassword ? "Войти по коду из письма" : "Войти по паролю"}
               </button>
-            </p>
-            ) : null}
-            {!reviewMode ? (
-            <p className="auth-switch-hint">
-              Нет аккаунта?{" "}
-              <button type="button" className="auth-reset-disclaimer__link" onClick={goRegister}>
-                Зарегистрироваться
-              </button>
-            </p>
+            )}
+            {byPassword && !reviewMode ? (
+              <p className="auth-reset-disclaimer">
+                Нет пароля или забыли его?{" "}
+                <button type="button" className="auth-reset-disclaimer__link" disabled={busy} onClick={goForgot}>
+                  Создать или восстановить
+                </button>
+              </p>
             ) : null}
           </form>
         </div>
@@ -560,77 +505,56 @@ export default function AuthFlow({
         </div>
       ) : null}
 
-      {!pinSetupRequired && mode === "register" && !codeSent ? (
+      {!pinSetupRequired && setupToken ? (
         <div className="auth-panel">
-          <div className="form-stack form-stack--tight">
+          <form className="form-stack form-stack--tight" onSubmit={(e) => { e.preventDefault(); login(); }}>
             <label className="auth-field">
-              <span className="auth-field__label">Email</span>
-              <input
-                className="input"
-                placeholder="Email"
-                type="email"
-                autoComplete="email"
-                value={regEmail}
-                onChange={(e) => setRegEmail(e.target.value)}
-              />
+              <span className="auth-field__label">Имя</span>
+              <input className="input" autoComplete="name" required maxLength={128} disabled={busy}
+                value={regName} onChange={(e) => setRegName(e.target.value)} />
             </label>
             <label className="auth-field">
               <span className="auth-field__label">Телефон</span>
-              <input
-                className="input"
-                placeholder="Телефон"
-                type="tel"
-                autoComplete="tel"
-                value={regPhone}
-                onChange={(e) => setRegPhone(e.target.value)}
-              />
+              <input className="input" type="tel" autoComplete="tel" required maxLength={32} disabled={busy}
+                value={regPhone} onChange={(e) => setRegPhone(e.target.value)} />
             </label>
-            <label className="auth-field">
-              <span className="auth-field__label">Имя</span>
-              <input
-                className="input"
-                placeholder="Имя"
-                autoComplete="name"
-                value={regName}
-                onChange={(e) => setRegName(e.target.value)}
-              />
+            <label className="pd-consent">
+              <input type="checkbox" required disabled={busy} checked={pdConsent} onChange={(e) => setPdConsent(e.target.checked)} />
+              <span>Даю {COMPANY.legalName} согласие на обработку имени, телефона и email для ведения профиля и связи по моим обращениям.</span>
             </label>
-            <PdConsentFields
-              pdConsent={pdConsent}
-              onPdConsent={setPdConsent}
-              termsAccepted={termsAccepted}
-              onTermsAccepted={setTermsAccepted}
-              idPrefix="auth"
-            />
-            <button
-              type="button"
-              className="btn btn-primary auth-submit-wide"
-              disabled={busy || !pdConsent || !termsAccepted}
-              onClick={() => startRegister()}
-            >
-              Отправить код на email
-            </button>
-            <p className="auth-switch-hint">
-              Уже есть аккаунт?{" "}
-              <button type="button" className="auth-reset-disclaimer__link" onClick={goLogin}>
-                Войти
-              </button>
+            <p className="auth-reset-disclaimer">
+              <a href="/consent#auth-profile" target="_blank" rel="noopener noreferrer">Текст согласия и порядок отзыва</a>
             </p>
-          </div>
+            <button type="submit" className="btn btn-primary auth-submit-wide"
+              disabled={busy || !pdConsent || !regName.trim() || !regPhone.trim()}>
+              Сохранить и войти
+            </button>
+          </form>
         </div>
       ) : null}
 
       {otpView ? (
         <div className="auth-panel">
-          <div className="form-stack form-stack--tight">
-            <AuthOtpCells value={regCode} onChange={setRegCode} disabled={busy} autoFocus />
+          <form
+            className="form-stack form-stack--tight"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (busy || otpCode.length !== OTP_LENGTH) return;
+              login();
+            }}
+          >
+            <AuthOtpCells value={otpCode} onChange={setOtpCode} disabled={busy} autoFocus />
+            <p className="auth-reset-disclaimer">
+              Нажимая «Продолжить», вы принимаете{" "}
+              <Link href="/terms" target="_blank" rel="noopener noreferrer">пользовательское соглашение</Link>.
+              Если аккаунта ещё нет, мы его создадим.
+            </p>
             <button
-              type="button"
+              type="submit"
               className="btn btn-primary auth-submit-wide"
-              disabled={busy || regCode.trim().length < OTP_LENGTH}
-              onClick={verifyRegister}
+              disabled={busy || otpCode.trim().length < OTP_LENGTH}
             >
-              Подтвердить
+              Продолжить
             </button>
             {resendLeft > 0 ? (
               <p className="auth-resend muted">Отправить код повторно через {formatResendTimer(resendLeft)}</p>
@@ -639,13 +563,22 @@ export default function AuthFlow({
                 type="button"
                 className="btn btn-ghost auth-submit-wide"
                 disabled={busy}
-                onClick={() => startRegister({ resend: true })}
+                onClick={() => login({ resend: true })}
               >
                 Отправить код повторно
               </button>
             )}
-          </div>
+            <button type="button" className="btn btn-secondary auth-submit-wide" disabled={busy} onClick={() => switchLogin(true)}>
+              Войти по паролю
+            </button>
+          </form>
         </div>
+      ) : null}
+      {!pinSetupRequired ? (
+        <p className="auth-switch-hint">
+          <Link href="/privacy" target="_blank" rel="noopener noreferrer">Политика обработки персональных данных</Link>
+          {!otpView && <> · <Link href="/terms" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</Link></>}
+        </p>
       ) : null}
     </div>
   );

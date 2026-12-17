@@ -48,6 +48,29 @@ class User(Base):
     role = relationship("Role")
 
 
+class LoginOtp(Base):
+    __tablename__ = "email_login_otps"
+
+    email_hash: Mapped[str] = mapped_column(String(64), primary_key=True)
+    code_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    sent_at: Mapped[datetime] = mapped_column(DateTime, nullable=False, index=True)
+    attempts_left: Mapped[int] = mapped_column(Integer, nullable=False)
+    window_start: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    sent_count: Mapped[int] = mapped_column(Integer, nullable=False)
+
+
+class OtpRegistration(Base):
+    __tablename__ = "otp_registrations"
+
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    terms_version: Mapped[str] = mapped_column(String(32))
+    terms_accepted_at: Mapped[datetime] = mapped_column(DateTime)
+    setup_hash: Mapped[str | None] = mapped_column(String(64), unique=True)
+    setup_expires_at: Mapped[datetime | None] = mapped_column(DateTime)
+    consent_version: Mapped[str | None] = mapped_column(String(32))
+    consent_at: Mapped[datetime | None] = mapped_column(DateTime)
+
+
 class UserSession(Base):
     __tablename__ = "user_sessions"
 

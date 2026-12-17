@@ -73,6 +73,10 @@ export default function ResetPasswordPage({ initialToken = "" }) {
               Задайте надёжный пароль — минимум 8 символов. Ссылка пришла на email аккаунта, чтобы
               выполнить ваш запрос на восстановление.
             </p>
+            <p className="auth-switch-hint">
+              <Link href="/privacy" target="_blank" rel="noopener noreferrer">Политика обработки персональных данных</Link>
+              {" · "}<Link href="/terms" target="_blank" rel="noopener noreferrer">Пользовательское соглашение</Link>
+            </p>
           </header>
           {message ? <div className="alert alert--success">{message}</div> : null}
           {error ? <div className="alert alert--danger">{error}</div> : null}
@@ -89,7 +93,7 @@ export default function ResetPasswordPage({ initialToken = "" }) {
             </div>
           ) : message ? (
             <div className="panel auth-panel form-stack form-stack--tight">
-              <Link href="/auth" className="btn btn-primary">
+              <Link href="/auth?mode=password" className="btn btn-primary">
                 Войти с новым паролем
               </Link>
             </div>
