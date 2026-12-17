@@ -16,7 +16,7 @@ import {
   shouldLockAfterHidden,
 } from "../lib/auth";
 import { humanizeWebAuthnError } from "../lib/webauthnErrors";
-import PinPad from "./PinPad";
+import PinPad, { PinHeader } from "./PinPad";
 
 /** Пути, где без разблокировки по ПИН нельзя продолжить. */
 function isPinGatePath(pathname) {
@@ -121,9 +121,12 @@ export default function AppLockGate({ children }) {
         router.replace(next);
       }
     } catch (err) {
+      if (typeof arg === "string") setPin("");
       const msg = String(err?.message || "");
       if (msg.includes("Сессия устарела")) {
         setError("Серверная сессия истекла. Войдите по паролю заново.");
+      } else if (typeof arg === "string") {
+        setError(err?.name === "OperationError" ? "Неверный PIN-код. Попробуйте ещё раз." : "Не удалось войти. Повторите попытку.");
       } else {
         setError("ПИН-код не подошел или серверная сессия истекла. Войдите по паролю заново.");
       }
@@ -166,6 +169,17 @@ export default function AppLockGate({ children }) {
     router.replace("/auth?mode=forgot");
   }
 
+  const passwordActions = (
+    <>
+      <button type="button" className="app-lock__password" onClick={passwordLogin}>
+        Войти по паролю
+      </button>
+      <button type="button" className="app-lock__password" onClick={forgotPassword}>
+        Забыли пароль?
+      </button>
+    </>
+  );
+
   return (
     <div className="app-lock">
       <div className="app-lock__card">
@@ -197,14 +211,27 @@ export default function AppLockGate({ children }) {
             {busy ? "Проверяем..." : "Войти"}
           </button>
         </form>
+        {canUseWebAuthn() ? (
+          <button type="button" className="btn btn-secondary app-lock__bio-desktop" onClick={unlockWithBio} disabled={busy}>
+            Войти по биометрии
+          </button>
+        ) : null}
+        {passwordActions}
+      </div>
+      <div className="pin-mobile">
+        <PinHeader
+          heading="h1"
+          title="Введите PIN-код"
+          hint={busy ? "Проверяем…" : "Для входа в личный кабинет"}
+          error={error}
+        />
         <PinPad
-          className="app-lock__mobile-pad"
           value={pin}
-          onChange={setPin}
-          onSubmit={unlockWithPinSubmit}
-          showSubmit={false}
-          minLength={4}
-          maxLength={4}
+          onChange={(code) => {
+            setError("");
+            setPin(code);
+          }}
+          onComplete={unlockWithPinSubmit}
           disabled={busy}
           bottomLeft={
             canUseWebAuthn() ? (
@@ -215,24 +242,15 @@ export default function AppLockGate({ children }) {
                 disabled={busy}
                 aria-label="Войти по биометрии"
               >
-                ⌽
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+                  <path d="M3 8V5a2 2 0 0 1 2-2h3m8 0h3a2 2 0 0 1 2 2v3m0 8v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3" />
+                  <path d="M8 9v2m8-2v2m-4-2v4h-1m-3 2.5q4 3.5 8 0" />
+                </svg>
               </button>
-            ) : (
-              <span aria-hidden />
-            )
+            ) : null
           }
         />
-        {canUseWebAuthn() ? (
-          <button type="button" className="btn btn-secondary app-lock__bio-desktop" onClick={unlockWithBio} disabled={busy}>
-            Войти по биометрии
-          </button>
-        ) : null}
-        <button type="button" className="app-lock__password" onClick={passwordLogin}>
-          Войти по паролю
-        </button>
-        <button type="button" className="app-lock__password" onClick={forgotPassword}>
-          Забыли пароль?
-        </button>
+        <div className="pin-mobile__actions">{passwordActions}</div>
       </div>
     </div>
   );
