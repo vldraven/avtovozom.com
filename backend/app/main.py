@@ -130,7 +130,7 @@ from .trim_display import (
     sanitize_config_sections_for_display,
     sanitize_trim_name_ru,
 )
-from .email_utils import EmailSendError, send_email
+from .email_utils import EmailSendError, send_email, smtp_probe
 from .faq_sections import normalize_faq_section
 from .media_storage import (
     delete_brand_logo_files,
@@ -2415,7 +2415,11 @@ def password_reset_start(payload: PasswordResetStartIn, db: Session = Depends(ge
         db.rollback()
         raise HTTPException(
             status_code=503,
-            detail="Не удалось отправить письмо. Попробуйте позже или напишите в поддержку.",
+            detail=(
+                "Не удалось отправить письмо через почтовый сервер. "
+                "Попробуйте позже. Если вы администратор — проверьте SMTP_* в .env "
+                "или GET /admin/smtp-status."
+            ),
         ) from exc
     db.commit()
     return generic
@@ -5537,6 +5541,12 @@ def _user_to_admin_out(user: User) -> AdminUserOut:
         is_active=user.is_active,
         email_verified=user.email_verified,
     )
+
+
+@app.get("/admin/smtp-status")
+def admin_smtp_status(_: User = Depends(require_roles("admin"))):
+    """Диагностика SMTP без отправки письма (connect + login). Пароль не возвращается."""
+    return smtp_probe()
 
 
 @app.get("/admin/users", response_model=list[AdminUserOut])
