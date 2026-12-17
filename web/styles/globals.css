@@ -7125,6 +7125,10 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
   }
 
   /* У модального окна прокручивается только внешний слой. */
+  body:has(.auth-prompt-overlay .auth-card--pin) {
+    overflow: hidden;
+  }
+
   .auth-prompt-overlay:has(.auth-card--pin) {
     align-items: flex-start;
     overflow-y: auto;
@@ -7145,6 +7149,15 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
     overflow: visible;
   }
 
+  .panel.panel--pin-setup {
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    padding: 0;
+    margin: 0;
+    overflow: visible;
+  }
+
   /* Общая геометрия для установки, подтверждения и разблокировки.
      svh не меняется при сворачивании панели браузера. */
   .pin-mobile {
@@ -7154,7 +7167,7 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
     flex-direction: column;
     align-items: stretch;
     gap: var(--pin-space);
-    width: min(100%, 21rem);
+    width: min(100%, 21rem, 100vw - 60px);
     margin-inline: auto;
     color: var(--color-ink);
     text-align: center;
@@ -9752,14 +9765,6 @@ html.is-standalone.page-messages:not(:has(body.messages-thread-open)) .layout.la
 
   .pwa-install__actions {
     justify-content: stretch;
-  }
-
-  .panel--pin-setup {
-    border: none;
-    box-shadow: none;
-    background: transparent;
-    padding: 0;
-    margin: 0;
   }
 
   .mobile-bottom-nav__inner {

@@ -101,12 +101,9 @@ export default function AppLockGate({ children }) {
   if (!ready || !locked) return children;
 
   async function unlockWithPinSubmit(arg) {
-    // PinPad auto-submit passes the completed code as a string; the desktop
-    // form passes a submit event and relies on React state.
-    if (arg && typeof arg === "object" && typeof arg.preventDefault === "function") {
-      arg.preventDefault();
-    }
-    const code = typeof arg === "string" ? arg : pin;
+    const fromPad = typeof arg === "string";
+    if (!fromPad) arg.preventDefault();
+    const code = fromPad ? arg : pin;
     if (busy || !/^\d{4}$/.test(code)) return;
     setBusy(true);
     setError("");
@@ -121,12 +118,12 @@ export default function AppLockGate({ children }) {
         router.replace(next);
       }
     } catch (err) {
-      if (typeof arg === "string") setPin("");
+      if (fromPad) setPin("");
       const msg = String(err?.message || "");
       if (msg.includes("Сессия устарела")) {
-        setError("Серверная сессия истекла. Войдите по паролю заново.");
-      } else if (typeof arg === "string") {
-        setError(err?.name === "OperationError" ? "Неверный PIN-код. Попробуйте ещё раз." : "Не удалось войти. Повторите попытку.");
+        setError(fromPad ? "Сессия истекла. Войдите по паролю." : "Серверная сессия истекла. Войдите по паролю заново.");
+      } else if (fromPad) {
+        setError(err?.name === "OperationError" ? "Неверный PIN-код. Повторите ввод." : "Не удалось войти. Попробуйте снова.");
       } else {
         setError("ПИН-код не подошел или серверная сессия истекла. Войдите по паролю заново.");
       }
@@ -148,6 +145,7 @@ export default function AppLockGate({ children }) {
         router.replace(next);
       }
     } catch (err) {
+      setPin("");
       setError(humanizeWebAuthnError(err, "Биометрический вход не сработал"));
     } finally {
       setBusy(false);
