@@ -130,7 +130,7 @@ from .trim_display import (
     sanitize_config_sections_for_display,
     sanitize_trim_name_ru,
 )
-from .email_utils import send_email
+from .email_utils import EmailSendError, send_email
 from .faq_sections import normalize_faq_section
 from .media_storage import (
     delete_brand_logo_files,
@@ -2389,15 +2389,35 @@ def password_reset_start(payload: PasswordResetStartIn, db: Session = Depends(ge
     token = secrets.token_urlsafe(32)
     user.password_reset_token_hash = _password_reset_hash(token)
     user.password_reset_expires_at = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=30)
-    db.commit()
     reset_url = f"{_public_web_origin()}/reset-password?token={token}"
-    send_email(
-        user.email,
-        "Восстановление пароля avtovozom",
+    text_body = (
         "Вы запросили восстановление пароля.\n\n"
-        f"Ссылка для создания нового пароля: {reset_url}\n\n"
-        "Ссылка действует 30 минут. Если вы не запрашивали восстановление, просто проигнорируйте письмо.",
+        "Перейдите по ссылке, чтобы задать новый пароль:\n"
+        f"{reset_url}\n\n"
+        "Ссылка действует 30 минут. Если вы не запрашивали восстановление, просто проигнорируйте письмо."
     )
+    html_body = (
+        "<p>Вы запросили восстановление пароля.</p>"
+        "<p><a href=\""
+        f"{reset_url}"
+        "\">Задать новый пароль</a></p>"
+        "<p>Ссылка действует 30 минут. Если вы не запрашивали восстановление, просто проигнорируйте письмо.</p>"
+    )
+    try:
+        # Сначала письмо — иначе при сбое SMTP в БД остаётся «живой» токен, а пользователь видит ошибку.
+        send_email(
+            user.email,
+            "Восстановление пароля avtovozom",
+            text_body,
+            html_body=html_body,
+        )
+    except EmailSendError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось отправить письмо. Попробуйте позже или напишите в поддержку.",
+        ) from exc
+    db.commit()
     return generic
 
 
@@ -2413,7 +2433,10 @@ def password_reset_confirm(payload: PasswordResetConfirmIn, db: Session = Depend
         select(User).where(User.password_reset_token_hash == token_hash)
     ).scalar_one_or_none()
     now = datetime.now(timezone.utc).replace(tzinfo=None)
-    if not user or not user.password_reset_expires_at or user.password_reset_expires_at < now:
+    expires_at = user.password_reset_expires_at if user else None
+    if expires_at is not None and getattr(expires_at, "tzinfo", None) is not None:
+        expires_at = expires_at.astimezone(timezone.utc).replace(tzinfo=None)
+    if not user or not expires_at or expires_at < now:
         raise HTTPException(status_code=400, detail="Ссылка недействительна или устарела")
     user.password_hash = hash_password(new_password)
     user.must_change_password = False
