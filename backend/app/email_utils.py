@@ -158,11 +158,22 @@ def send_email(to_email: str, subject: str, body: str, html_body: str | None = N
         print(f"[email:dry-run] to={to_email} subj={subject}\n{body}\n", flush=True)
         return
 
-    messages: list[tuple[str, EmailMessage]] = [
-        ("plain+html" if html_body else "plain", _build_message(to_email, subject, body, html_body, from_email))
-    ]
-    if html_body:
-        messages.append(("plain", _build_message(to_email, subject, body, None, from_email)))
+    # Варианты From: как в .env, затем голый адрес ящика (REG.RU иногда режет display-name).
+    from_candidates: list[str] = []
+    for candidate in (from_email, user, parseaddr(from_email)[1]):
+        c = (candidate or "").strip()
+        if c and c not in from_candidates:
+            from_candidates.append(c)
+
+    messages: list[tuple[str, EmailMessage]] = []
+    for from_hdr in from_candidates:
+        if html_body:
+            messages.append(
+                (f"html from={from_hdr}", _build_message(to_email, subject, body, html_body, from_hdr))
+            )
+        messages.append(
+            (f"plain from={from_hdr}", _build_message(to_email, subject, body, None, from_hdr))
+        )
 
     errors: list[str] = []
     for try_port in _candidate_ports(port):
@@ -179,7 +190,7 @@ def send_email(to_email: str, subject: str, body: str, html_body: str | None = N
                     )
                 return
             except smtplib.SMTPAuthenticationError as exc:
-                # Неверный логин/пароль — другие порты не помогут.
+                # Неверный логин/пароль — другие порты/From не помогут.
                 logger.error(
                     "SMTP auth failed host=%s port=%s user=%s to=%s: %s",
                     host,
@@ -193,7 +204,6 @@ def send_email(to_email: str, subject: str, body: str, html_body: str | None = N
                 err = f"port={try_port} mode={label}: {type(exc).__name__}: {exc}"
                 errors.append(err)
                 logger.warning("SMTP attempt failed to=%s %s", to_email, err)
-                # Ошибка на этапе DATA/сообщения — пробуем plain без HTML на том же порту.
                 continue
 
     logger.error("SMTP send failed to=%s subject=%s attempts=%s", to_email, subject, " | ".join(errors))
