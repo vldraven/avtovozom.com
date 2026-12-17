@@ -14613,9 +14613,12 @@ html:has(.cookie-consent) {
 .cookie-consent__actions .btn-secondary:hover { background: #f0f9ff; }
 
 @media (max-width: 767px) {
-  html:has(.mobile-bottom-nav):has(.cookie-consent) {
+  html:has(.mobile-bottom-nav) {
     /* 48px tabs + 14px inner padding + 1px border */
-    --cookie-dock-offset: calc(63px + max(env(safe-area-inset-bottom, 0px), var(--mobile-vv-bottom-gap, 0px)) + var(--mobile-viewport-offset, 0px));
+    --mobile-dock-offset: calc(63px + max(env(safe-area-inset-bottom, 0px), var(--mobile-vv-bottom-gap, 0px)) + var(--mobile-viewport-offset, 0px));
+  }
+  html:has(.mobile-bottom-nav):has(.cookie-consent) {
+    --cookie-dock-offset: var(--mobile-dock-offset);
     scroll-padding-bottom: calc(var(--cookie-dock-offset) + var(--cookie-height, 0px) + 8px);
   }
   .app-chrome:has(.mobile-bottom-nav) .cookie-consent { padding-bottom: 0; }
