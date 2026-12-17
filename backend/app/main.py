@@ -1940,9 +1940,11 @@ def _upsert_unverified_user_send_code(
     Создаёт или обновляет пользователя, ожидающего подтверждения email, и отправляет код.
     email_body должен содержать плейсхолдер {code}.
     """
-    exists = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    exists = db.execute(select(User).where(User.email == email).with_for_update()).scalar_one_or_none()
     if exists and exists.email_verified:
         raise HTTPException(status_code=400, detail=verified_exists_detail)
+    if exists and not exists.verification_code:
+        raise HTTPException(403, "Регистрация для этого адреса недоступна.")
     user_role = db.execute(select(Role).where(Role.code == "user")).scalar_one()
     code = f"{secrets.randbelow(900000) + 100000}"
     expires = datetime.now(timezone.utc) + timedelta(minutes=15)
@@ -2196,9 +2198,11 @@ def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db
         phone=payload.phone,
     )
     # Backward-compatible one-step registration for integrations.
-    exists = db.execute(select(User).where(User.email == payload.email.lower())).scalar_one_or_none()
+    exists = db.execute(select(User).where(User.email == payload.email.lower()).with_for_update()).scalar_one_or_none()
     if exists and exists.email_verified:
         raise HTTPException(status_code=400, detail="Email already registered")
+    if exists and not exists.verification_code:
+        raise HTTPException(403, "Регистрация для этого адреса недоступна.")
     user_role = db.execute(select(Role).where(Role.code == "user")).scalar_one()
     generated_password = secrets.token_urlsafe(8)
     code = f"{secrets.randbelow(900000) + 100000}"
@@ -2281,7 +2285,7 @@ def register_start(payload: RegisterIn, request: Request, db: Session = Depends(
 @app.post("/auth/register/verify", response_model=RegisterStartOut)
 def register_verify(payload: RegisterVerifyIn, db: Session = Depends(get_db)):
     assert_public_intake_open(db)
-    user = db.execute(select(User).where(User.email == payload.email.lower())).scalar_one_or_none()
+    user = db.execute(select(User).where(User.email == payload.email.lower()).with_for_update()).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     if user.email_verified and not user.is_active:
@@ -5662,7 +5666,7 @@ def admin_update_user(
     _: User = Depends(require_roles("admin")),
 ):
     user = (
-        db.execute(select(User).options(joinedload(User.role)).where(User.id == user_id))
+        db.execute(select(User).options(joinedload(User.role)).where(User.id == user_id).with_for_update(of=User))
         .unique()
         .scalar_one_or_none()
     )
@@ -5696,6 +5700,9 @@ def admin_update_user(
             raise HTTPException(status_code=400, detail="Неизвестная роль")
         user.role_id = role.id
     if payload.is_active is not None or email_changed or role_changed:
+        if not user.email_verified:
+            user.verification_code = None
+            user.verification_expires_at = None
         pending = db.get(OtpRegistration, user.id)
         if pending and not pending.consent_at:
             pending.setup_hash = None
@@ -5831,7 +5838,7 @@ def create_request_lead(payload: PublicRequestLeadIn, request: Request, db: Sess
     if not car_exists:
         raise HTTPException(status_code=404, detail="Car not found")
 
-    existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    existing = db.execute(select(User).where(User.email == email).with_for_update()).scalar_one_or_none()
     if existing and existing.email_verified:
         if not existing.is_active:
             raise HTTPException(403, "Войдите по коду из письма и завершите регистрацию перед отправкой заявки.")

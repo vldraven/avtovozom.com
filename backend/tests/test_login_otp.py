@@ -139,6 +139,82 @@ class LoginOtpTests(unittest.TestCase):
             self.assertEqual(len(db.scalars(select(User)).all()), 1)
             self.assertIsNone(db.scalar(select(UserSession)))
 
+    def _legacy_signup(self):
+        self.email = "legacy@example.com"
+        with patch("app.main.send_email"):
+            response = self.client.post("/auth/register/start", json={
+                "email": self.email, "phone": "+79000000011", "full_name": "Старые данные",
+                "terms_accepted": True, "pd_consent": True, "consent_version": CONSENT_VERSION,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        with self.Session.begin() as db:
+            user = db.scalars(select(User).where(User.email == self.email)).one()
+            user.verification_expires_at = self.clock.utcnow() - timedelta(days=1)
+            return user.id, user.verification_code
+
+    def test_legacy_registration_resumes_after_new_proof_on_same_user(self):
+        uid, old_code = self._legacy_signup()
+        self.start()
+        with self.Session() as db:
+            user = db.get(User, uid)
+            self.assertFalse(user.email_verified)
+            self.assertEqual(user.verification_code, old_code)
+            self.assertIsNone(db.get(OtpRegistration, uid))
+        result = self.verify(self.mailed_code()).json()
+        self.assertNotIn("access_token", result)
+        with self.Session() as db:
+            user = db.get(User, uid)
+            self.assertFalse(user.is_active)
+            self.assertTrue(user.email_verified)
+            self.assertIsNone(user.verification_code)
+            self.assertIsNone(user.verification_expires_at)
+            self.assertIsNone(db.scalar(select(UserSession)))
+        self.assertEqual(self.client.post("/auth/register/verify", json={
+            "email": self.email, "code": old_code,
+        }).status_code, 403)
+        token = result["setup_token"]
+        self.assertEqual(self.profile(token, pd_consent=False).status_code, 400)
+        session = self.profile(token).json()
+        self.assertEqual(decode_access_token(session["access_token"]), str(uid))
+        with self.Session() as db:
+            self.assertEqual(db.get(User, uid).full_name, "Клиент")
+            self.assertIsNotNone(db.get(OtpRegistration, uid).consent_at)
+
+    def test_admin_block_cancels_legacy_registration_challenge(self):
+        from app.main import admin_update_user
+        from app.schemas import AdminUserUpdateIn
+
+        uid, _ = self._legacy_signup()
+        self.start()
+        with self.Session() as db:
+            admin_update_user(uid, AdminUserUpdateIn(is_active=False), db=db)
+        self.assertEqual(self.verify(self.mailed_code()).status_code, 401)
+        self.clock.utcnow.return_value += timedelta(minutes=1)
+        self.start()
+        self.send.assert_called_once()
+        with patch("app.main.send_email") as send:
+            for path in ("/auth/register", "/auth/register/start"):
+                result = self.client.post(path, json={
+                    "email": self.email, "phone": "+79000000011", "terms_accepted": True,
+                    "pd_consent": True, "consent_version": CONSENT_VERSION,
+                })
+                self.assertEqual(result.status_code, 403)
+            send.assert_not_called()
+
+    def test_admin_name_edit_preserves_pending_profile(self):
+        from app.main import admin_update_user
+        from app.schemas import AdminUserUpdateIn
+
+        self.email = "edited@example.com"
+        self.start()
+        token = self.verify(self.mailed_code()).json()["setup_token"]
+        with self.Session() as db:
+            user = db.scalars(select(User).where(User.email == self.email)).one()
+            admin_update_user(user.id, AdminUserUpdateIn(
+                email=self.email, full_name="Администратор исправил имя", role="user",
+            ), db=db)
+        self.assertEqual(self.profile(token).status_code, 200)
+
     def test_resend_limits_and_replacement(self):
         with patch("app.login_otp.secrets.randbelow", side_effect=range(6)):
             self.start()

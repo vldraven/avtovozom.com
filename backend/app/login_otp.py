@@ -82,10 +82,24 @@ def _account(db: Session, email: str) -> tuple[User | None, OtpRegistration | No
     user = db.scalar(select(User).where(User.email == email).with_for_update())
     if not user or user.is_active:
         return user, None
-    registration = db.get(OtpRegistration, user.id)
-    if registration and registration.setup_hash and not registration.consent_at and user.role.code == "user":
-        return user, registration
-    return user, None
+    return user, db.get(OtpRegistration, user.id)
+
+
+def _eligible(user: User | None, pending: OtpRegistration | None) -> bool:
+    if not user:
+        return True
+    if user.is_active:
+        return user.email_verified
+    if user.role.code != "user":
+        return False
+    if pending:
+        return bool(user.email_verified and pending.setup_hash and not pending.consent_at)
+    # A previous registration/quote can have an expired confirmation code.
+    # This marker permits a fresh challenge only, never verification with the old code.
+    return bool(
+        not user.email_verified and user.must_change_password
+        and user.verification_code and user.verification_expires_at
+    )
 
 
 def _validate_consent(payload: LoginOtpStartIn | OtpProfileIn) -> None:
@@ -117,7 +131,7 @@ def request_code(db: Session, payload: LoginOtpStartIn, request: Request, tasks:
     if otp.sent_count >= MAX_SENDS_PER_HOUR:
         return
     user, pending = _account(db, email)
-    if user and (not user.email_verified or (not user.is_active and not pending)):
+    if not _eligible(user, pending):
         return
 
     code = f"{secrets.randbelow(1_000_000):06d}"
@@ -139,7 +153,7 @@ def consume_code(db: Session, payload: LoginOtpVerifyIn) -> User | OtpProfileReq
     if not otp or not otp.code_hash or now >= otp.sent_at + timedelta(minutes=TTL_MINUTES):
         raise invalid
     user, pending = _account(db, email)
-    if user and (not user.email_verified or (not user.is_active and not pending)):
+    if not _eligible(user, pending):
         raise invalid
     if not hmac.compare_digest(otp.code_hash, _code_hash(email, user, otp.sent_at, payload.code)):
         otp.attempts_left -= 1
@@ -165,6 +179,17 @@ def consume_code(db: Session, payload: LoginOtpVerifyIn) -> User | OtpProfileReq
         except IntegrityError:
             db.rollback()
             raise HTTPException(409, "Аккаунт уже создан. Запросите новый код.") from None
+    elif not user.email_verified:
+        # Keep the original ID and any quotes linked to it. Only profile completion
+        # can activate the account after switching from the legacy flow.
+        user.email_verified = True
+        user.verification_code = None
+        user.verification_expires_at = None
+        user.password_hash = hash_password(secrets.token_urlsafe(32))
+        user.password_reset_token_hash = None
+        user.password_reset_expires_at = None
+        user.must_change_password = False
+    if not pending:
         pending = OtpRegistration(user_id=user.id, terms_version=TERMS_VERSION, terms_accepted_at=now)
         db.add(pending)
 
