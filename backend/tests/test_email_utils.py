@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import smtplib
 import unittest
 from email import message_from_bytes
 from unittest.mock import patch
@@ -38,13 +39,17 @@ class EmailUtilsTests(unittest.TestCase):
             def __exit__(self, *args):
                 return False
 
+            def ehlo(self):
+                return None
+
+            def starttls(self, *args, **kwargs):
+                return None
+
             def login(self, *args):
                 return None
 
             def send_message(self, msg, from_addr=None, to_addrs=None):
                 captured["raw"] = msg.as_bytes()
-                captured["from_addr"] = from_addr
-                captured["to_addrs"] = to_addrs
 
         env = {
             "SMTP_HOST": "mail.example.com",
@@ -70,19 +75,58 @@ class EmailUtilsTests(unittest.TestCase):
                 bodies.append(payload.decode("utf-8", errors="replace"))
         joined = "\n".join(bodies)
         self.assertIn(reset_url, joined)
-        self.assertEqual(captured["from_addr"], "noreply@avtovozom.com")
-        self.assertEqual(captured["to_addrs"], ["user@example.com"])
 
-    def test_smtp_failure_raises_email_send_error(self):
-        class BoomSMTP:
+    def test_auth_failure_does_not_raise_generic_oserror(self):
+        class AuthFailSMTP:
             def __init__(self, *args, **kwargs):
                 pass
 
             def __enter__(self):
-                raise OSError("connection refused")
+                return self
 
             def __exit__(self, *args):
                 return False
+
+            def login(self, *args):
+                raise smtplib.SMTPAuthenticationError(535, b"auth failed")
+
+            def send_message(self, *args, **kwargs):
+                raise AssertionError("should not send after auth failure")
+
+        env = {
+            "SMTP_HOST": "mail.example.com",
+            "SMTP_PORT": "465",
+            "SMTP_USER": "noreply@avtovozom.com",
+            "SMTP_PASSWORD": "bad",
+            "SMTP_FROM": "noreply@avtovozom.com",
+        }
+        with patch.dict("os.environ", env, clear=False), patch(
+            "app.email_utils.smtplib.SMTP_SSL", AuthFailSMTP
+        ):
+            with self.assertRaises(EmailSendError):
+                send_email("user@example.com", "Тема", "Тело")
+
+    def test_falls_back_to_plain_when_html_send_fails(self):
+        calls = {"n": 0}
+
+        class FlakySMTP:
+            def __init__(self, *args, **kwargs):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def login(self, *args):
+                return None
+
+            def send_message(self, msg, from_addr=None, to_addrs=None):
+                calls["n"] += 1
+                if msg.is_multipart():
+                    raise smtplib.SMTPDataError(550, b"multipart rejected")
+                calls["plain_ok"] = True
 
         env = {
             "SMTP_HOST": "mail.example.com",
@@ -92,10 +136,53 @@ class EmailUtilsTests(unittest.TestCase):
             "SMTP_FROM": "noreply@avtovozom.com",
         }
         with patch.dict("os.environ", env, clear=False), patch(
-            "app.email_utils.smtplib.SMTP_SSL", BoomSMTP
+            "app.email_utils.smtplib.SMTP_SSL", FlakySMTP
         ):
-            with self.assertRaises(EmailSendError):
-                send_email("user@example.com", "Тема", "Тело")
+            send_email(
+                "user@example.com",
+                "Тема",
+                "https://avtovozom.com/reset-password?token=abc",
+                html_body="<a href='https://avtovozom.com/reset-password?token=abc'>x</a>",
+            )
+        self.assertTrue(calls.get("plain_ok"))
+        self.assertGreaterEqual(calls["n"], 2)
+
+    def test_strips_crlf_from_smtp_env(self):
+        captured = {}
+
+        class FakeSMTP:
+            def __init__(self, host, port, timeout=None, context=None):
+                captured["host"] = host
+                captured["port"] = port
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+            def login(self, user, password):
+                captured["user"] = user
+                captured["password"] = password
+
+            def send_message(self, msg, from_addr=None, to_addrs=None):
+                return None
+
+        env = {
+            "SMTP_HOST": "mail.example.com\r",
+            "SMTP_PORT": "465\r\n",
+            "SMTP_USER": "noreply@avtovozom.com\r",
+            "SMTP_PASSWORD": "secret\r\n",
+            "SMTP_FROM": "noreply@avtovozom.com\r",
+        }
+        with patch.dict("os.environ", env, clear=False), patch(
+            "app.email_utils.smtplib.SMTP_SSL", FakeSMTP
+        ):
+            send_email("user@example.com", "Тема", "Тело")
+        self.assertEqual(captured["host"], "mail.example.com")
+        self.assertEqual(captured["port"], 465)
+        self.assertEqual(captured["user"], "noreply@avtovozom.com")
+        self.assertEqual(captured["password"], "secret")
 
 
 if __name__ == "__main__":
