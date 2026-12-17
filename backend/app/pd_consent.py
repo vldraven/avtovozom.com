@@ -18,6 +18,7 @@ from .models import PdConsentLog, User
 from .security import decode_access_token
 
 CONSENT_VERSION = "2026-12-07-2"
+AUTH_CONSENT_VERSION = "auth-2026-12-17"
 
 _oauth = OAuth2PasswordBearer(tokenUrl="/auth/login")
 router = APIRouter(tags=["pd-consents"])
@@ -46,8 +47,9 @@ def validate_processing_consent(
     consent_version: str,
     terms_accepted: bool = False,
     require_terms: bool = False,
+    expected_version: str = CONSENT_VERSION,
 ) -> None:
-    if (consent_version or "").strip() != CONSENT_VERSION:
+    if (consent_version or "").strip() != expected_version:
         raise HTTPException(
             status_code=400,
             detail="Редакция согласия обновилась. Обновите страницу и подтвердите её заново.",
@@ -91,6 +93,7 @@ def record_consent(
     *,
     form_code: str,
     accepted: bool = True,
+    document_version: str = CONSENT_VERSION,
     email: str | None = None,
     phone: str | None = None,
     user_id: int | None = None,
@@ -102,7 +105,7 @@ def record_consent(
             return
     row = PdConsentLog(
         form_code=form_code[:32],
-        document_version=CONSENT_VERSION,
+        document_version=document_version,
         accepted=accepted,
         subject_email=(email or "").strip().lower()[:255] or None,
         subject_phone=(phone or "").strip()[:32] or None,

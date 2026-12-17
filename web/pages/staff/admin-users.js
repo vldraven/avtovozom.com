@@ -74,6 +74,8 @@ export default function AdminUsersPage() {
       company_name: u.company_name || "",
       role: u.role,
       is_active: u.is_active,
+      wasActive: u.is_active,
+      blockRegistration: false,
     });
     setError("");
     setMessage("");
@@ -92,7 +94,7 @@ export default function AdminUsersPage() {
         display_name: draft.display_name,
         company_name: draft.company_name || null,
         role: draft.role,
-        is_active: draft.is_active,
+        is_active: draft.is_active !== draft.wasActive || draft.blockRegistration ? draft.is_active : undefined,
       }),
     });
     const body = await res.json().catch(() => ({}));
@@ -346,10 +348,20 @@ export default function AdminUsersPage() {
                 <input
                   type="checkbox"
                   checked={!!draft.is_active}
-                  onChange={(e) => setDraft((p) => ({ ...p, is_active: e.target.checked }))}
+                  onChange={(e) => setDraft((p) => ({ ...p, is_active: e.target.checked, blockRegistration: false }))}
                 />
                 Активен
               </label>
+              {!draft.wasActive && !draft.is_active && (
+                <label className="muted" style={{ display: "flex", gap: 8, alignItems: "center" }}>
+                  <input
+                    type="checkbox"
+                    checked={draft.blockRegistration}
+                    onChange={(e) => setDraft((p) => ({ ...p, blockRegistration: e.target.checked }))}
+                  />
+                  Запретить завершение регистрации по коду
+                </label>
+              )}
               <div style={{ display: "flex", gap: 8 }}>
                 <button type="button" className="btn btn-primary" onClick={saveEdit}>
                   Сохранить

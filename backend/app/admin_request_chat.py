@@ -49,9 +49,13 @@ def find_platform_chat_id(db: Session, user_id: int) -> int | None:
 
 
 def ensure_platform_chat(db: Session, user_id: int) -> Chat:
-    existing = db.execute(
-        select(Chat).where(Chat.chat_type == "platform", Chat.user_id == user_id)
-    ).scalar_one_or_none()
+    stmt = select(Chat).where(Chat.chat_type == "platform", Chat.user_id == user_id)
+    existing = db.execute(stmt).scalar_one_or_none()
+    if existing:
+        return existing
+    # The profile, header and chat widget can all request the first chat at once.
+    db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    existing = db.execute(stmt).scalar_one_or_none()
     if existing:
         return existing
     chat = Chat(

@@ -13,6 +13,8 @@ const FILTERS = [
   ["", "Все"],
   ["withdrawal", "Отзывы"],
   ["register", "Регистрация"],
+  ["login_otp", "Код на email"],
+  ["otp_profile", "Профиль после кода"],
   ["lead", "Заявка с авто"],
   ["freeform", "Заявка"],
   ["guest_chat", "Чат гостя"],

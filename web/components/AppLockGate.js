@@ -156,9 +156,8 @@ export default function AppLockGate({ children }) {
     // Явный отказ от ПИН на этом устройстве
     clearToken({ logout: true });
     setLocked(false);
-    if (router.pathname !== "/auth") {
-      router.replace(`/auth?next=${encodeURIComponent(router.asPath || "/")}`);
-    }
+    const next = router.pathname === "/auth" ? router.query.next : router.asPath;
+    router.replace(`/auth?mode=password&next=${encodeURIComponent(next || "/")}`);
   }
 
   function forgotPassword() {

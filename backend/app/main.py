@@ -67,6 +67,7 @@ from .models import (
     ParseJob,
     Role,
     User,
+    OtpRegistration,
     UserFavorite,
     UserPushDevice,
     UserSession,
@@ -225,6 +226,10 @@ from .schemas import (
     CustomsCalcEstimateOut,
     DealerOfferOut,
     LoginIn,
+    LoginOtpStartIn,
+    LoginOtpVerifyIn,
+    OtpProfileIn,
+    OtpProfileRequired,
     LogoutSessionIn,
     OpenChatOut,
     OkOut,
@@ -294,7 +299,9 @@ from .n8n_bot_integration import (
 from .agent_api import router as agent_api_router
 from .social_agent import router as social_agent_router
 from .blog import router as blog_router
+from . import login_otp
 from .pd_consent import (
+    client_ip,
     record_consent,
     router as pd_consent_router,
     validate_processing_consent,
@@ -1933,9 +1940,11 @@ def _upsert_unverified_user_send_code(
     Создаёт или обновляет пользователя, ожидающего подтверждения email, и отправляет код.
     email_body должен содержать плейсхолдер {code}.
     """
-    exists = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    exists = db.execute(select(User).where(User.email == email).with_for_update()).scalar_one_or_none()
     if exists and exists.email_verified:
         raise HTTPException(status_code=400, detail=verified_exists_detail)
+    if exists and not exists.verification_code:
+        raise HTTPException(403, "Регистрация для этого адреса недоступна.")
     user_role = db.execute(select(Role).where(Role.code == "user")).scalar_one()
     code = f"{secrets.randbelow(900000) + 100000}"
     expires = datetime.now(timezone.utc) + timedelta(minutes=15)
@@ -2189,9 +2198,11 @@ def register(payload: RegisterIn, request: Request, db: Session = Depends(get_db
         phone=payload.phone,
     )
     # Backward-compatible one-step registration for integrations.
-    exists = db.execute(select(User).where(User.email == payload.email.lower())).scalar_one_or_none()
+    exists = db.execute(select(User).where(User.email == payload.email.lower()).with_for_update()).scalar_one_or_none()
     if exists and exists.email_verified:
         raise HTTPException(status_code=400, detail="Email already registered")
+    if exists and not exists.verification_code:
+        raise HTTPException(403, "Регистрация для этого адреса недоступна.")
     user_role = db.execute(select(Role).where(Role.code == "user")).scalar_one()
     generated_password = secrets.token_urlsafe(8)
     code = f"{secrets.randbelow(900000) + 100000}"
@@ -2274,9 +2285,11 @@ def register_start(payload: RegisterIn, request: Request, db: Session = Depends(
 @app.post("/auth/register/verify", response_model=RegisterStartOut)
 def register_verify(payload: RegisterVerifyIn, db: Session = Depends(get_db)):
     assert_public_intake_open(db)
-    user = db.execute(select(User).where(User.email == payload.email.lower())).scalar_one_or_none()
+    user = db.execute(select(User).where(User.email == payload.email.lower()).with_for_update()).scalar_one_or_none()
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.email_verified and not user.is_active:
+        raise HTTPException(403, "Вход недоступен. Проверьте, завершена ли регистрация.")
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     code_in = (payload.code or "").strip()
     if not user.email_verified:
@@ -2330,21 +2343,57 @@ def register_verify(payload: RegisterVerifyIn, db: Session = Depends(get_db)):
     )
 
 
+@app.post("/auth/login/otp/start", response_model=OkOut)
+def login_otp_start(
+    payload: LoginOtpStartIn, request: Request, background_tasks: BackgroundTasks, db: Session = Depends(get_db)
+):
+    assert_public_intake_open(db)
+    host = request.client.host if request.client else ""
+    if os.getenv("OTP_BEHIND_CADDY") == "1":
+        host = client_ip(request)
+    login_otp.limit_requests(host or "unknown")
+    login_otp.request_code(db, payload, request, background_tasks)
+    return OkOut(ok=True)
+
+
+@app.post("/auth/login/otp/verify", response_model=TokenOut | OtpProfileRequired)
+def login_otp_verify(payload: LoginOtpVerifyIn, db: Session = Depends(get_db)):
+    assert_public_intake_open(db)
+    user = login_otp.consume_code(db, payload)
+    if isinstance(user, OtpProfileRequired):
+        return user
+    return _issue_session_tokens(db, user, payload.device_name)
+
+
+@app.post("/auth/login/otp/profile", response_model=TokenOut)
+def login_otp_profile(payload: OtpProfileIn, request: Request, db: Session = Depends(get_db)):
+    assert_public_intake_open(db)
+    user = login_otp.complete_profile(db, payload, request)
+    return _issue_session_tokens(db, user, payload.device_name)
+
+
 @app.post("/auth/login", response_model=TokenOut)
 def login(payload: LoginIn, db: Session = Depends(get_db)):
     raw = payload.email.strip()
-    user = None
     if "@" in raw:
-        user = db.execute(select(User).where(User.email == raw.lower())).scalar_one_or_none()
+        candidates = db.scalars(select(User).where(User.email == raw.lower())).all()
     else:
         digits = "".join(c for c in raw if c.isdigit())
+        candidates = []
         if digits:
             phone_norm = func.regexp_replace(User.phone, "[^0-9]", "", "g")
-            user = db.execute(
-                select(User).where(and_(User.phone.isnot(None), phone_norm == digits))
-            ).scalar_one_or_none()
-    if not user or not verify_password(payload.password, user.password_hash):
+            # A contact number isn't a unique account identifier. Bound password checks.
+            candidates = db.scalars(
+                select(User).where(User.phone.isnot(None), phone_norm == digits).limit(4)
+            ).all()
+    if len(candidates) > 3:
+        raise HTTPException(409, "Для входа укажите email вместо телефона.")
+    matches = [u for u in candidates if verify_password(payload.password, u.password_hash)]
+    if not matches:
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    if len(matches) != 1:
+        raise HTTPException(409, "Для входа укажите email вместо телефона.")
+    user = matches[0]
     if not user.email_verified:
         raise HTTPException(status_code=403, detail="Email is not verified")
     if not user.is_active:
@@ -5617,12 +5666,14 @@ def admin_update_user(
     _: User = Depends(require_roles("admin")),
 ):
     user = (
-        db.execute(select(User).options(joinedload(User.role)).where(User.id == user_id))
+        db.execute(select(User).options(joinedload(User.role)).where(User.id == user_id).with_for_update(of=User))
         .unique()
         .scalar_one_or_none()
     )
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
+    email_changed = payload.email is not None and payload.email.strip().lower() != user.email
+    role_changed = payload.role is not None and payload.role != user.role.code
     if payload.email is not None:
         em = payload.email.strip().lower()
         if not em or "@" not in em:
@@ -5648,6 +5699,14 @@ def admin_update_user(
         if not role:
             raise HTTPException(status_code=400, detail="Неизвестная роль")
         user.role_id = role.id
+    if payload.is_active is not None or email_changed or role_changed:
+        if not user.email_verified:
+            user.verification_code = None
+            user.verification_expires_at = None
+        pending = db.get(OtpRegistration, user.id)
+        if pending and not pending.consent_at:
+            pending.setup_hash = None
+            pending.setup_expires_at = None
     db.commit()
     db.refresh(user)
     user = (
@@ -5779,8 +5838,10 @@ def create_request_lead(payload: PublicRequestLeadIn, request: Request, db: Sess
     if not car_exists:
         raise HTTPException(status_code=404, detail="Car not found")
 
-    existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+    existing = db.execute(select(User).where(User.email == email).with_for_update()).scalar_one_or_none()
     if existing and existing.email_verified:
+        if not existing.is_active:
+            raise HTTPException(403, "Войдите по коду из письма и завершите регистрацию перед отправкой заявки.")
         code = f"{secrets.randbelow(900000) + 100000}"
         expires = datetime.now(timezone.utc) + timedelta(minutes=15)
         if phone:

@@ -17,6 +17,7 @@ export default function AuthPage() {
   useEffect(() => {
     if (!router.isReady) return;
     if (router.query.mode === "register") setInitialMode("register");
+    else if (router.query.mode === "password") setInitialMode("password");
     else if (router.query.mode === "forgot") setInitialMode("forgot");
     else setInitialMode("login");
   }, [router.isReady, router.query.mode]);

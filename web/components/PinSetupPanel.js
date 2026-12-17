@@ -105,7 +105,7 @@ export default function PinSetupPanel({ onComplete, onSkip, hideStepLabel = fals
         <div className="pin-panel__hero">
           {hideStepLabel ? null : <p className="pin-panel__step muted">Шаг 2</p>}
           <h2>Придумайте PIN-код</h2>
-          <p>{`${PIN_LENGTH} цифры для быстрого входа в приложение вместо пароля.`}</p>
+          <p>{`${PIN_LENGTH} цифры для быстрого входа на этом устройстве.`}</p>
         </div>
         <form className="pin-panel__desktop-form" onSubmit={submitDesktop}>
           <input

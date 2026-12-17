@@ -306,6 +306,11 @@ def _ensure_author(db: Session, user: User) -> BlogAuthorProfile:
     row = db.get(BlogAuthorProfile, user.id)
     if row:
         return row
+    # A second first visit may have created the profile while we waited.
+    db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    row = db.get(BlogAuthorProfile, user.id)
+    if row:
+        return row
     base = clean_slug(user.display_name or user.full_name or "", fallback=f"user-{user.id}")
     if base == EDITORIAL_SLUG:
         base = f"user-{user.id}"
