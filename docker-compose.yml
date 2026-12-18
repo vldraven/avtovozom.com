@@ -54,6 +54,7 @@ services:
       - "8000:8000"
     volumes:
       - ./media:/app/media
+      - garage_private:/app/private-garage
       # Локальная разработка: актуальный код API без docker compose build backend
       - ./backend/app:/app/app
 
@@ -123,3 +124,4 @@ services:
 
 volumes:
   postgres_data:
+  garage_private:

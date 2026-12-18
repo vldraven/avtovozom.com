@@ -1217,6 +1217,7 @@ class ChatListItemOut(BaseModel):
     last_message_text: str | None = None
     last_message_at: datetime | None = None
     unread_count: int = 0
+    priority_service: bool = False
 
 
 class ChatMessageOut(BaseModel):
