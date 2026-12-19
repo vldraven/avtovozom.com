@@ -65,7 +65,8 @@ jobs:
           dest="${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/web/"
           # Refuse to replace other web changes. Dry run has no side effects.
           changes="$(rsync -rcni -e "$RSYNC_RSH" --out-format='%n' --exclude 'node_modules/' --exclude '.next/' --exclude '.env*' --exclude 'media/' web/ "$dest")"
-          if echo "$changes" | grep -Ev '^(public/drive/.*|pages/api/drive/.*|next.config.js|)$' | grep -q .; then
+          if echo "$changes" | grep -Ev '^(public/drive/.*|pages/api/|pages/api/drive/.*|next\.config\.js|\./|)$' | grep -q .; then
+            echo "$changes" | grep -Ev '^(public/drive/.*|pages/api/drive/.*|next.config.js|)$' | grep -E '^[a-zA-Z0-9_/.\-]+$' | head -12 || true
             echo "::error::Unexpected web changes, release stopped"; exit 1
           fi
           if rsync -rni --delete -e "$RSYNC_RSH" --exclude 'node_modules/' --exclude '.next/' --exclude '.env*' --exclude 'media/' web/ "$dest" | grep '^\*deleting' >/dev/null; then
