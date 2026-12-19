@@ -24,7 +24,8 @@ export default function HeaderFavoritesLink({ token, variant = "header" }) {
 
   const active = router.pathname === "/favorites";
   const { reviewMode } = useSiteMode();
-  if (reviewMode) return null;
+  // В обзорном режиме прячем только гостевое избранное; админу пункт нужен.
+  if (reviewMode && !token) return null;
 
   if (variant === "dock") {
     return (
