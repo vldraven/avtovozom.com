@@ -1,4 +1,4 @@
-import {powertrain} from './motor.mjs?v=34'
+import {powertrain} from './motor.mjs?v=35'
 import {recordings,driftEnvelope} from './recordings.mjs?v=30'
 import {tyreMarks,contactAt,touching,slipAt} from './rubber.mjs?v=30'
 import {impactGlass,ignition} from './impact.mjs?v=30'
@@ -212,7 +212,7 @@ export function effects(scene){
 export function engine(){
  const squeal=driftEnvelope()
  let lastHit=-1
- let motorMix,clips,ac,master,output,active=false,noise,body,air,tyre,rub,stones,intake,spray,boost,blast,voices=[],lastGear=1,shift=-1,hitAt=0,lift=-1,prev=0,prevCar='',cue=0
+ let motorMix,clips,ac,master,output,active=false,noise,air,tyre,rub,stones,spray,boost,blast,lastGear=1,shift=-1,hitAt=0,lift=-1,prev=0,prevCar='',cue=0
  // Gate the whole mix, including one-shot impact and countdown sounds.
  function gate(on){
   if(!output||active===on)return
@@ -232,40 +232,25 @@ export function engine(){
   const data=noise.getChannelData(0)
   for(let i=0;i<data.length;i++)data[i]=2*Math.random()-1
   motorMix=powertrain(ac,master,noise)
-  function stream(noisy,type,Q){
-   const gain=ac.createGain(),node=noisy?ac.createBufferSource():ac.createOscillator()
+  function stream(type,Q){
+   const gain=ac.createGain(),node=ac.createBufferSource(),band=ac.createBiquadFilter()
    gain.gain.value=0;gain.connect(master)
-   if(noisy){
-    node.buffer=noise;node.loop=true
-    const band=ac.createBiquadFilter();band.type=type;band.Q.value=Q
-    node.connect(band);band.connect(gain);node.start(0,Math.random())
-    return {level:gain.gain,freq:band.frequency}
-   }
-   node.type=type;node.connect(gain);node.start()
-   return {level:gain.gain,freq:node.frequency,source:node}
+   node.buffer=noise;node.loop=true
+   band.type=type;band.Q.value=Q
+   node.connect(band);band.connect(gain);node.start(0,Math.random())
+   return {level:gain.gain,freq:band.frequency}
   }
-  voices=['triangle','sine','sine','sine','sine','sine','sine','triangle','sine'].map(type=>stream(false,type))
-  // A cylinder pulse train has harmonics with a common phase. Use a
-  // band-limited wave for combustion instead of beating pure notes.
-  const real=new Float32Array(19),imag=new Float32Array(19)
-  for(let i=1;i<19;i++){
-   const phase=.17*i*i,scale=(1+.36*Math.cos(i*1.94))/i**.86
-   real[i]=Math.cos(phase)*scale;imag[i]=Math.sin(phase)*scale
-  }
-  const bank=ac.createPeriodicWave(real,imag)
-  voices[0].source.setPeriodicWave(bank)
-  voices[1].source.setPeriodicWave(bank)
-  intake=stream(true,'bandpass',2.3);spray=stream(true,'bandpass',.76)
-  boost=stream(true,'bandpass',1.46);blast=stream(true,'bandpass',1.44)
-  body=stream(true,'lowpass',1.6);air=stream(true,'bandpass',.73)
-  tyre=stream(true,'bandpass',7);rub=stream(true,'bandpass',1.4);stones=stream(true,'bandpass',2.9)
+  spray=stream('bandpass',.76)
+  boost=stream('bandpass',1.46);blast=stream('bandpass',1.44)
+  air=stream('bandpass',.73)
+  tyre=stream('bandpass',7);rub=stream('bandpass',1.4);stones=stream('bandpass',2.9)
  }
  function draw(g,on,gas,gear,state,inside){
   if(!ac)return
   gate(on)
   if(!on){squeal(g,ac.currentTime,false);clips.tyres(0,0);return}
-  const t=ac.currentTime,ev=g.car==='a06'||g.car==='su7',heavy=g.car==='tank',pre=state==='count'
-  const sport=g.car==='m4',v=g.v,speed=clamp(v/64,0,1),spin=g.spin
+  const t=ac.currentTime,ev=g.car==='a06'||g.car==='su7',pre=state==='count'
+  const v=g.v,speed=clamp(v/64,0,1)
   const stopped=state==='crash'||state==='dock'
   const load=stopped||ev&&pre?0:g.throttle
   if(pre||prevCar!==g.car){lastGear=gear;shift=lift=-1;prevCar=g.car;prev=load}
@@ -278,28 +263,12 @@ export function engine(){
   const road=wave(g.s*.077)*.47+wave(g.s*.262)*.28+wave(g.s*.017)*.25
   const gust=wave(1.43*t)+.41*wave(t*3.57)+.32*wave(t*.8)
   const effort=clamp(load*.94+g.grade*.79+Math.abs(g.sideLoad)*.087+.04*road+.018*gust,0,1.12)
-  const rpm=g.rpm
-  const f=ev?64+rpm*(g.car==='su7'?.026:.034):rpm*(sport?3:2)/60
-  const pulse=1+.006*rumble+.008*wave(t*4.7)*effort
-  const rev=clamp(rpm/7300,0,1)
-  const motor=ev?clamp(v*.36,0,1):1
-  const recorded=motorMix.draw(g,state,effort,change,upshift,inside)
-  const synth=1-.94*recorded
-  const level=synth*(stopped?0:ev?motor*(.002+.014*effort+.004*speed):(.042+.093*effort+.024*rev)*(1-.68*change)*(heavy?1.21:1)*(1+.077*rumble))
+  const rev=clamp(g.rpm/7300,0,1)
+  motorMix.draw(g,state,effort,change,upshift,inside)
   function update(bus,freq,gain,tau=.052){
    bus.level.setTargetAtTime(on?Math.max(0,gain):0,t,tau)
    bus.freq.setTargetAtTime(Math.max(16,freq),t,.034)
   }
-  const pitchBase=f*(ev?1:pulse)
-  update(voices[0],pitchBase,level*(ev?.15:1.1))
-  update(voices[1],pitchBase*(ev?2.004:.499),level*(ev?.07:.72))
-  update(voices[2],f*(ev?3.016:2.008),level*(ev?.04:.08+.16*effort))
-  update(voices[3],pitchBase*(ev?4.023:3.004),level*(ev?.032:.032+.079*effort))
-  update(voices[6],f*(ev?.5:sport?.666:1.5),level*(ev?.39:.13+.06*effort))
-  update(voices[7],f*(ev?1.018:.253),level*(ev?.1:.22))
-  update(voices[8],f*(ev?6.005:4.039),level*(ev?.021:.081)*effort)
-  update(body,ev?135+v:94+rpm*.046,stopped?0:ev?.029*speed:synth*(.094+.23*effort+.052*rev))
-  update(intake,112+f*1.43+85*effort,stopped?0:ev?.031*effort*motor:synth*(.078+.28*effort)*(.62+.48*rev))
   update(boost,676+990*rev+290*dump,stopped||ev?0:.044*effort*rev+.14*dump+.085*change,.026)
   update(blast,115+78*rumble,ev||stopped?0:.20*change+.035*dump,.017)
   update(air,251+speed*520+gust*47,speed**1.44*(.098+.019*gust+.015*road))
