@@ -57,48 +57,23 @@ jobs:
             exit 255
           fi
           RSYNC_RSH="ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new"
-          # A web release must not replace a separately deployed backend.
-          if [[ "$GITHUB_EVENT_NAME" == push && "$BEFORE" != 0000000000000000000000000000000000000000 ]]; then
-            git cat-file -e "$BEFORE^{commit}"
-            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- . ':!web/' ':!.github/workflows/deploy-production.yml' &&
-               ! git diff --quiet "$BEFORE" "$GITHUB_SHA" -- web/; then
-              WEB_ONLY=true
-            fi
+          # Add only Drive to the website, without removing files on the VPS.
+          test "$GITHUB_EVENT_NAME" = workflow_dispatch && test "$WEB_ONLY" = true || exit 1
+          test "$(git rev-parse origin/main)" = "93f71fde6c256b4a832afa08611b980da43fc4ac"
+          test -n "$DEPLOY_PATH" && test "$DEPLOY_PATH" != "/"
+          test -f web/public/drive/index.html
+          dest="${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/web/"
+          # Refuse to replace other web changes. Dry run has no side effects.
+          changes="$(rsync -rcni -e "$RSYNC_RSH" --out-format='%n' --exclude 'node_modules/' --exclude '.next/' --exclude '.env*' --exclude 'media/' web/ "$dest")"
+          if echo "$changes" | grep -Ev '^(public/drive/.*|pages/api/drive/.*|next.config.js|)$' | grep -q .; then
+            echo "::error::Unexpected web changes, release stopped"; exit 1
           fi
-          if [[ "$WEB_ONLY" == true ]]; then
-            echo "Deploying web only: $GITHUB_SHA"
-            rsync -avz -e "$RSYNC_RSH" --delete \
-              --exclude 'node_modules/' --exclude '.next/' --exclude '.env*' --exclude 'media/' \
-              web/ "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/web/"
-            ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
+          if rsync -rni --delete -e "$RSYNC_RSH" --exclude 'node_modules/' --exclude '.next/' --exclude '.env*' --exclude 'media/' web/ "$dest" | grep '^\*deleting' >/dev/null; then
+            echo "Additional remote files preserved"
+          else
+            echo "Clean remote web tree"
+          fi
+          rsync -azR -e "$RSYNC_RSH" web/./public/drive web/./pages/api/drive web/./next.config.js "$dest"
+          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
               "${DEPLOY_USER}@${DEPLOY_HOST}" \
               "cd '${DEPLOY_PATH}' && docker compose -f docker-compose.prod.yml up -d --no-deps --build --wait --wait-timeout 150 web && docker compose -f docker-compose.prod.yml ps"
-            exit 0
-          fi
-          STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
-          echo "Снимок search_profiles → backups/search_profiles-${STAMP}.sql"
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "mkdir -p '${DEPLOY_PATH}/backups' && docker exec avtovozom_postgres sh -c 'pg_dump -U \"\$POSTGRES_USER\" -d \"\$POSTGRES_DB\" -t search_profiles --data-only --column-inserts' > '${DEPLOY_PATH}/backups/search_profiles-${STAMP}.sql' || echo '::warning::Не удалось снять search_profiles'"
-          rsync -avz -e "$RSYNC_RSH" \
-            --delete \
-            --exclude '.git/' \
-            --exclude 'node_modules/' \
-            --exclude 'web/.next/' \
-            --exclude 'web/node_modules/' \
-            --exclude '__pycache__/' \
-            --exclude '.env' \
-            --exclude 'media/' \
-            --exclude 'backups/' \
-            --exclude '.releases/' \
-            --exclude '.cursor/' \
-            --exclude '.seo-hero-worktree/' \
-            --exclude '.DS_Store' \
-            ./ "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/"
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "cd '${DEPLOY_PATH}' && docker compose -f docker-compose.prod.yml up -d --build && docker compose -f docker-compose.prod.yml ps"
-          rsync -avz -e "$RSYNC_RSH" scripts/prod-fix-caddy.sh "${DEPLOY_USER}@${DEPLOY_HOST}:${DEPLOY_PATH}/scripts/"
-          ssh -i ~/.ssh/deploy_key -o StrictHostKeyChecking=accept-new \
-            "${DEPLOY_USER}@${DEPLOY_HOST}" \
-            "chmod +x '${DEPLOY_PATH}/scripts/prod-fix-caddy.sh' && bash '${DEPLOY_PATH}/scripts/prod-fix-caddy.sh' '${DEPLOY_PATH}'"
