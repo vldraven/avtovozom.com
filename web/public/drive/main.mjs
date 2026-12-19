@@ -17,7 +17,7 @@ import {bindControls} from './controls.mjs?v=30'
 import * as T from 'three'
 import {rampFit,setLoading,selectRoad,at,L,init,simulate,shoulder,staged,rollingStart,coastFinish,clamp,time,readGhost,ghostPose,replayLink} from './drive.mjs?v=30'
 import {world} from './world.mjs?v=33'
-import {effects,engine} from './effects.mjs?v=34'
+import {effects,engine} from './effects.mjs?v=35'
 const $=id=>document.getElementById(id), body=document.body
 $('reload').onclick=()=>location.reload()
 const vec=p=>new T.Vector3(p.x,p.y,p.z)
