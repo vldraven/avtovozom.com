@@ -35,7 +35,7 @@ const mobileFrames = [
   [[0, 88, 90], [.18, 88, 90], [.46, 60, 90], [.68, 87, 67], [.91, 91, 72], [1, 91, 72]],
 ];
 
-function frameMobileVideo(layer, video, canvas, frames, progress) {
+function frameMobileVideo(layer, frames, progress) {
   const end = frames.findIndex(([time], index) => index > 0 && time >= progress);
   const [startTime, x, height] = frames[end - 1];
   const [endTime, nextX, nextHeight] = frames[end];
@@ -44,30 +44,17 @@ function frameMobileVideo(layer, video, canvas, frames, progress) {
   const frameHeight = height + (nextHeight - height) * fraction;
   layer.style.setProperty("--focus-x", focus + "%");
   layer.style.setProperty("--frame-height", frameHeight + "vw");
-
-  // Extend only the sky and road from the current crop, without duplicating the car.
-  if (video.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
-  const ctx = canvas.getContext("2d");
-  if (!ctx) return;
-  const width = Math.min(video.videoWidth, video.videoHeight * 100 / frameHeight);
-  const left = (video.videoWidth - width) * focus / 100;
-  const strip = video.videoHeight * .1;
-  const split = Math.round(canvas.height * .56);
-  ctx.drawImage(video, left, 0, width, strip, 0, 0, canvas.width, split);
-  ctx.drawImage(video, left, video.videoHeight - strip, width, strip, 0, split, canvas.width, canvas.height - split);
 }
 
-function useFilm(film, backdrop, scene, reduced) {
+function useFilm(film, scene, reduced) {
   const [intro, setIntro] = useState("waiting");
 
   useEffect(() => {
     if (reduced === null) return;
     const layer = film.current;
-    const canvas = backdrop.current;
     const resetFrame = () => {
       layer.style.removeProperty("--focus-x");
       layer.style.removeProperty("--frame-height");
-      canvas.getContext("2d")?.clearRect(0, 0, canvas.width, canvas.height);
     };
     if (reduced) {
       resetFrame();
@@ -94,7 +81,7 @@ function useFilm(film, backdrop, scene, reduced) {
     const frame = () => {
       if (disposed || !mobile.matches || !video.duration) return;
       const progress = Math.min(1, Math.max(0, video.currentTime / video.duration));
-      frameMobileVideo(layer, video, canvas, mobileFrames[reverse ? from : to], reverse ? 1 - progress : progress);
+      frameMobileVideo(layer, mobileFrames[reverse ? from : to], reverse ? 1 - progress : progress);
     };
     const show = () => {
       if (disposed) return;
@@ -159,7 +146,7 @@ function useFilm(film, backdrop, scene, reduced) {
       video.onerror = video.ontransitionend = video.onplaying = video.onloadedmetadata = video.onseeked = null;
       if (!video.classList.contains(styles.visible)) video.remove();
     };
-  }, [film, backdrop, scene, reduced]);
+  }, [film, scene, reduced]);
   return intro;
 }
 
@@ -167,7 +154,6 @@ export default function HomeVideoHero({ heroRef, reviewMode, children }) {
   const stage = useRef(null);
   const lastWheel = useRef(-Infinity);
   const film = useRef(null);
-  const backdrop = useRef(null);
   const [scene, setScene] = useState({ from: 0, to: 0 });
   const [reduced, setReduced] = useState(null);
   const current = scene.to;
@@ -181,7 +167,7 @@ export default function HomeVideoHero({ heroRef, reviewMode, children }) {
     return () => media.removeEventListener("change", sync);
   }, []);
 
-  const intro = useFilm(film, backdrop, scene, reduced);
+  const intro = useFilm(film, scene, reduced);
 
   useEffect(() => {
     const node = stage.current;
@@ -231,7 +217,6 @@ export default function HomeVideoHero({ heroRef, reviewMode, children }) {
         onTouchStart={event => { touch.current = event.touches.length === 1 ? event.touches[0] : null; }}
         onTouchEnd={swipe}>
         <div className={styles.media} aria-hidden="true">
-          <canvas className={styles.backdrop} ref={backdrop} width={64} height={36} />
           <div className={styles.film} ref={film} />
         </div>
         <div className={`container ${styles.content}`}>

@@ -17,8 +17,6 @@
   z-index: -1;
 }
 
-.backdrop { display: none; }
-
 .film {
   position: absolute;
   inset: 0;
@@ -272,23 +270,17 @@
     flex: 1 0 calc(47vw + var(--overlap));
     margin-block: calc(-1 * var(--header)) calc(-1 * var(--overlap));
   }
-  .backdrop {
-    display: block;
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    background: url("/home-video/poster.jpg") 77% center / cover no-repeat;
-    transform: scale(1.14);
-    filter: blur(20px);
-  }
   .film {
-    top: max(0px, 100% - var(--fade) - var(--frame-height, 90vw));
-    bottom: var(--fade);
+    /* Keep shorter shots below the controls without stretching the sky. */
+    --shot: var(--frame-height, 90vw);
+    --offset: clamp(0px, 90vw - var(--shot), var(--header));
+    top: clamp(0px, var(--offset), 100% - var(--fade) - var(--shot));
+    bottom: auto;
+    height: min(100% - var(--fade), var(--shot));
     object-position: var(--focus-x, 77%) center;
     background-position: 77% center;
-    mask-image: linear-gradient(transparent, #0003 5%, black 20%, black 86%, #0009 94%, transparent);
-    transition: top .25s linear, object-position .25s linear;
+    mask-image: linear-gradient(transparent, black min(48px, var(--offset)), black 86%, #0009 94%, transparent);
+    transition: top .25s linear, height .25s linear, object-position .25s linear;
   }
   .film video { object-position: inherit; }
   .film::after { display: none; }
@@ -297,7 +289,7 @@
     position: absolute;
     inset: 0;
     background:
-      linear-gradient(180deg, rgb(9 20 38 / 74%), rgb(9 20 38 / 45%) 48px, transparent 30%),
+      linear-gradient(180deg, rgb(9 20 38 / 46%), rgb(9 20 38 / 40%) calc(var(--header) - 8px), transparent calc(var(--header) + 72px)),
       linear-gradient(0deg, #0f172a, rgb(15 23 42 / 92%) calc(var(--fade) * .45),
         rgb(15 23 42 / 68%) var(--fade), rgb(15 23 42 / 42%) var(--overlap),
         transparent calc(var(--overlap) + 52px));
