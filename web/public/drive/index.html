@@ -1,0 +1,198 @@
+<!doctype html><html lang="ru"><head>
+<base href="/drive/">
+<meta name="robots" content="noindex,nofollow"><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no"><meta name="theme-color" content="#071622"><title>Автовозом Drive • Приморье</title>
+<script>if(window.avDriveApp)document.documentElement.classList.add('driveApp')</script>
+<link rel="preload" href="assets/manrope-cyrillic.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/manrope-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="./assets/brand.png"><link rel="stylesheet" href="style.css?v=21"><link rel="stylesheet" href="journey.css?v=21">
+<link rel="stylesheet" href="stage.css?v=21"><link rel="stylesheet" href="paddock.css?v=34">
+<script type="importmap">{"imports":{"./drive.mjs?v=30":"./drive.mjs?v=34","./verge.mjs?v=30":"./verge.mjs?v=32","three":"./lib/three.module.js"}}</script>
+<link rel="modulepreload" href="./lib/three.core.js">
+<link rel="modulepreload" href="./lib/three.module.js">
+<link rel="modulepreload" href="./main.mjs?v=34">
+</head><body data-state="load">
+<canvas id="view"></canvas><div id="shade"></div>
+<header><div class="logo"><img src="assets/brand.png" alt="">avtovozom<span>DRIVE</span></div><div id="controls">
+<button id="info" aria-label="Настройки и управление" title="Настройки и управление"><svg viewBox="0 0 24 24"><path d="M3 7h3m6 0h9M3 17h9m6 0h3"/><circle cx="9" cy="7" r="3"/><circle cx="15" cy="17" r="3"/></svg></button>
+<button id="cam" aria-label="Сменить камеру" title="Камера (C)"><svg viewBox="0 0 24 24"><path d="M4 7h3l2-3h6l2 3h3q2 0 2 2v9q0 2-2 2H4q-2 0-2-2V9q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/></svg></button>
+<button id="mute" aria-label="Включить звук" title="Звук (M)"><svg viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3z"/><path class="on" d="M16 8q4 4 0 8M19 5q7 7 0 14"/><path class="off" d="m16 10 5 5m0-5-5 5"/></svg></button>
+<button id="pause" aria-label="Пауза" title="Пауза (Esc)"><svg viewBox="0 0 24 24"><path stroke-width="3.5" d="M8 5v14m8-14v14"/></svg></button></div></header>
+<section id="loading" role="status"><b id="loadText">Запускаем игру</b><progress max="100" id="loadBar"></progress><button id="light" hidden>Открыть Changan UNI-V</button><button id="reload" hidden>Попробовать снова</button></section>
+<script>
+document.getElementById('reload').onclick=()=>location.reload()
+// If a rollout straddles two module graphs, wait briefly for the edge
+// to converge. No retries during a drive or after WebGL initialisation.
+;(()=>{
+ const key='drive-retry-modules'
+ let timer
+ function failed(){
+  if(timer||document.body.dataset.boot)return
+  const message=document.getElementById('loadText')
+  document.getElementById('reload').hidden=false
+  message.textContent='Не удалось загрузить игру. Проверьте соединение.'
+  if(!navigator.onLine)return
+  try{
+   const now=Date.now()
+   const [start,count]=JSON.parse(sessionStorage.getItem(key)||'[0,0]')
+   const attempts=now-start<90000?count:0
+   if(attempts>=2)return
+   sessionStorage.setItem(key,JSON.stringify([attempts?start:now,attempts+1]))
+   message.textContent='Обновляем файлы игры…'
+   timer=setTimeout(()=>{if(!document.body.dataset.boot)location.reload()},attempts?8200:2300)
+  }catch{}
+ }
+ window.addEventListener('error',e=>{
+  if((e.target?.tagName==='SCRIPT'&&e.target.type==='module')||e.error?.name==='SyntaxError')failed()
+ },true)
+ window.addEventListener('load',()=>{
+  if(!document.body.dataset.boot)failed()
+  else try{sessionStorage.removeItem(key)}catch{}
+ },{once:true})
+})()
+setTimeout(()=>{
+ if(document.body.dataset.state==='load'){
+  document.getElementById('reload').hidden=false
+  if(!document.body.dataset.boot&&document.getElementById('loadText').textContent==='Запускаем игру')document.getElementById('loadText').textContent='Медленное соединение. Ждём файлы игры…'
+ }
+},9000)
+</script>
+<div id="pending" hidden role="status"><span></span><button type="button">Отмена</button></div>
+<div id="victory" hidden><small>ФИНИШ</small><strong></strong></div>
+<section id="garage">
+<button id="door" aria-label="Открыть дверь" hidden><i>+</i><span>Открыть дверь</span></button>
+<div id="inspect" hidden><button id="outside">Закрыть дверь</button><button id="inside">Сесть в салон</button></div>
+<div class="place"><div class="modes" role="group" aria-label="Режим заезда">
+<button data-mode="load" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M1 16V6h13v10M14 9h5l4 5v2h-2m-5 0H8m-5 0H1M17 10v3h5"/><circle cx="5.5" cy="17" r="2.4"/><circle cx="18.5" cy="17" r="2.4"/></svg>Погрузка</button>
+<button data-mode="city" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 21v-5c0-6 11-3 11-9V2m-4 4 4-4 4 4"/><rect x="3" y="3" width="5" height="7" rx="1.5"/><rect x="15" y="14" width="5" height="7" rx="1.5"/></svg>Шашки</button>
+<button data-mode="time" aria-pressed="false"><svg viewBox="0 0 24 24"><circle cx="12" cy="14" r="8.2"/><path d="M10 2h4m-2 0v3m0 9 3-4m3-3 2-2"/></svg>На время</button></div><h1 id="headline">Вдоль залива</h1>
+<p id="mission">3,6 км &nbsp; · &nbsp; Заезд на время</p>
+<div id="surfaces" role="group" aria-label="Покрытие" hidden><button data-road="paved">Асфальт</button><button data-road="gravel">Гравий</button></div><div class="picker" id="flowModes" role="group" aria-label="Поток" hidden><button type="button" data-choice="city">Город</button><button type="button" data-choice="oncoming">Встречка</button><button type="button" data-choice="highway">Трасса</button></div></div>
+<div class="foot">
+<div class="model">
+<div class="finishRow"><span class="tag" id="handling" aria-live="polite">Комфорт  /  Плавный ход</span>
+<button id="offer" type="button" aria-haspopup="dialog">Узнать цену</button>
+<span id="finishLabel" aria-live="polite"></span></div>
+<div class="garageRow"><button class="stepCar" type="button" id="prevCar" aria-label="Предыдущая машина"><svg viewBox="0 0 20 20"><path d="M12.5 4 6.5 10l6 6"/></svg></button>
+<div class="cars" role="group" aria-label="Выберите машину">
+<button type="button" data-car="g20" aria-label="BMW 3 Series G20" aria-pressed="true">BMW 3</button>
+<button type="button" data-car="univ" aria-label="Changan UNI-V" aria-pressed="false">UNI-V</button>
+<button type="button" data-car="su7" aria-label="Xiaomi SU7" aria-pressed="false"><span>Xiaomi&nbsp;</span>SU7</button>
+<button type="button" data-car="m4" aria-label="BMW M4 Competition" aria-pressed="false">BMW M4</button>
+<button type="button" data-car="tank" aria-label="TANK 300" aria-pressed="false">TANK 300</button>
+<button type="button" data-car="jetour" aria-label="Jetour Dashing" aria-pressed="false">Jetour</button>
+<button type="button" data-car="corolla" aria-label="Toyota Corolla" aria-pressed="false">Corolla</button>
+<button type="button" data-car="haval" aria-label="Haval Big Dog II" aria-pressed="false">Haval</button>
+</div>
+<button class="stepCar" type="button" id="nextCar" aria-label="Следующая машина"><svg viewBox="0 0 20 20"><path d="m7.5 4 6 6-6 6"/></svg></button></div>
+<div id="paints" role="group" aria-label="Заводские цвета кузова"></div></div>
+<div class="hint">360° &nbsp; Вращайте и приближайте</div>
+<div class="launch"><button id="go" class="primary"><svg class="flag" viewBox="0 0 34 32" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round">
+<g transform="translate(6 3) skewX(-10)">
+<path d="M1 26V1H25V17H1"/>
+<path stroke="none" fill="currentColor" d="M1 1h6v5.34H1zM13 1h6v5.34h-6zM7 6.33h6v5.34H7zM19 6.33h6v5.34h-6zM1 11.66h6V17H1zM13 11.66h6V17h-6z"/>
+</g></svg><strong id="goTitle">Старт</strong>
+<svg class="boost" viewBox="0 0 50 36" fill="currentColor" aria-hidden="true"><path opacity=".25" d="M0 2h8l9 16-9 16H0l9-16z"/><path opacity=".58" d="M14 2h8l9 16-9 16h-8l9-16z"/><path d="M28 2h8l9 16-9 16h-8l9-16z"/></svg></button>
+<div class="small desktop">WASD или стрелки &nbsp; · &nbsp; Пробел для дрифта</div>
+<button type="button" class="auto" aria-pressed="false"><i aria-hidden="true"></i>Автогаз</button></div></div>
+</section>
+<section id="handover"><div id="blink"></div><button id="skip">Пропустить ›</button></section>
+<section id="hud">
+<div class="timing"><b id="timer">00:00.0</b><div class="tag" id="record"></div><div class="progress"><i id="meter"></i></div><div class="small" id="km"></div></div>
+<div id="map"><canvas id="track" width="324" height="324"></canvas><div class="tag" id="zone"></div></div>
+<div id="dial"><svg viewBox="0 0 200 190"><path id="ring" fill="none" stroke="#ffffff75" stroke-width="2" d="M35.5 173A96 96 0 1 1 164.5 173"/><use href="#ring" stroke="#57e4ff" id="rpm" pathLength="100"/><path id="tachNeedle" d="M97.2 52 L99 6 L101 6 L102.8 52Z" fill="#ff5948" transform="rotate(-138 100 102)"/></svg>
+<div class="gear" id="gear">1</div><div id="speed">0</div><div class="tag">км/ч</div><div class="health"><i id="life"></i></div><small id="condition"></small></div>
+<button id="viewTip" hidden aria-label="Переключить камеру"><span id="viewName"></span><small id="nextView"></small><i><b></b><b></b><b></b></i></button>
+<div id="slideHud" hidden><div class="skew"><b>ДРИФТ</b><strong><span id="metres">0</span><small><i data-ink="М">м</i></small></strong><em id="degrees">0°</em></div><div class="tilt"><i id="slipBar"></i></div></div><div id="dockGuide" hidden><div></div><strong></strong></div><div id="notice" role="status"></div><div id="count"></div>
+<div class="touch" id="hands" role="group" aria-label="Управление машиной">
+ <div class="steering">
+  <button type="button" data-key="left" aria-label="Поворот налево" aria-pressed="false"><svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M30 9 15 24l15 15" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+  <button type="button" data-key="right" aria-label="Поворот направо" aria-pressed="false"><svg viewBox="0 0 48 48" aria-hidden="true" focusable="false"><path d="M30 9 15 24l15 15" fill="none" stroke="currentColor" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+ </div>
+ <div class="pedals">
+  <button type="button" data-key="drift" aria-label="Ручник для дрифта" aria-pressed="false"><svg viewBox="0 0 48 48" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="3">
+<g transform="rotate(13 24 19)"><path d="m10 18 4-9q1-2 4-2h12q3 0 4 2l4 9m-28 0h28q2 0 2 3v6H8v-6q0-3 2-3ZM12 28v2m24-2v2M13 22h4m14 0h4"/></g>
+<path d="M16 32C21 37 6 35 10 41m22-6c3 4-12 4-7 9"/></svg></button>
+  <button type="button" data-key="brake" aria-label="Тормоз. Удерживайте после остановки для заднего хода" aria-pressed="false">
+   <svg viewBox="0 0 66 68" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-linecap="round">
+    <path class="reverseGlyph" stroke-width="4" stroke-linejoin="round" d="M26 30V10h8a6 6 0 0 1 0 12h-8m8 0 7 8"/>
+    <g class="brakeGlyph" stroke-width="2.8"><circle cx="33" cy="20" r="10"/><path d="M21 10q-8 10 0 20m24-20q8 10 0 20m-12-15v6m0 4v.1"/></g>
+    <path class="grip" d="M12 41h42 M12 49h42 M12 57h42" stroke-width="4"/>
+   </svg>
+  </button>
+  <button type="button" data-key="gas" aria-label="Газ" aria-pressed="false">
+   <svg viewBox="0 0 60 110" aria-hidden="true" focusable="false" fill="none" stroke="currentColor" stroke-width="4.8" stroke-linejoin="round" stroke-linecap="round">
+    <path d="m18 23 12-10 12 10m-24 11 12-10 12 10"/><path class="grip" d="M16 51v44 M25.33 51v44 M34.67 51v44 M44 51v44" stroke-width="4.6"/>
+   </svg>
+  </button>
+ </div>
+</div>
+</section>
+<section class="panel" id="break" aria-labelledby="paused">
+ <div class="pit">
+  <div class="telemetry">
+   <div class="tag"><i></i><span id="pauseMode"></span></div>
+   <h2 id="paused">Пауза</h2>
+   <div id="pauseCar"></div>
+   <div class="split"><b id="pauseZone"></b><span id="pauseKm"></span></div>
+   <div class="routeLine"><i id="pauseProgress"></i></div>
+  </div>
+  <div class="pitActions">
+   <button id="resume"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path fill="currentColor" stroke="none" d="M6 3.8Q6 2 7.8 3L21 11Q22.5 12 21 13L7.8 21Q6 22 6 20Z"/></svg>Продолжить<span></span></button>
+   <button type="button" class="auto" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 18a10 10 0 1 1 18 0M12 14l5-6M12 4v2M4.8 8l1.6 1M19 13h2"/><circle cx="12" cy="14" r="1.6"/></svg>Автогаз<i aria-hidden="true"></i></button>
+   <button type="button" class="auto steeringHelp" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.4 10.5Q12 7 20.6 10.5M4.5 12c4 .5 6 3.5 6 8.5m9-8.5c-4 .5-6 3.5-6 8.5"/><circle cx="12" cy="12.3" r="1"/></svg>Помощь в поворотах<i aria-hidden="true"></i></button>
+   <button type="button" class="auto loadingHelp" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 19l7-4h12V7H9v8M12 19h5M3 7h3m-3-3 3 3-3 3"/><circle cx="10" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Заезжать самому<i aria-hidden="true"></i></button>
+   <button type="button" id="quality" aria-pressed="false"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8V4h4m10 0h4v4m0 8v4h-4M7 20H3v-4m1-1 5-6 4 4 2-2 5 5"/><circle cx="15" cy="8" r="1"/></svg>Качество графики<span id="qualityMode">Авто</span></button>
+   <div class="pitRow"><button class="retry"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5v6h6M3.2 10a9 9 0 1 1 2 8"/></svg>Заново</button>
+   <button class="back"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 21V8l10-5 10 5v13M6 21V10h12v11M6 14h12M6 18h12"/></svg>В гараж</button></div>
+  </div>
+ </div>
+</section>
+<section class="panel" id="end">
+ <div class="outcome">
+  <div class="tag" id="resultTag"></div><h2 id="result"></h2><p id="stats"></p>
+  <button id="share">Бросить вызов другу</button><input readonly hidden id="link" aria-label="Ссылка на заезд">
+ </div>
+ <div class="next">
+  <button id="continue" class="primary">Продолжить поездку <span>→</span></button>
+  <button class="retry">Проехать ещё раз</button>
+  <button id="ask"><svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linejoin="round" stroke-linecap="round"><path d="M16 28C12 23 5 17 5 12a11 11 0 0 1 22 0c0 5-7 11-11 16Z"/><path d="m10 12 6-5 6 5m-10-1v6h8v-6m-4 6v-3M9 27c-8 1-6 4 7 4s15-3 7-4"/></svg><span><strong>Рассчитать авто до дома</strong><small id="orderModel"></small></span><i>↗</i></button>
+  <button class="back" id="change">Попробовать другую машину</button>
+ </div>
+</section>
+<dialog id="quote">
+ <form method="dialog"><button aria-label="Закрыть">×</button></form>
+ <div class="tag">Автовозом</div><h2>Расчёт под ключ</h2><p id="choice"></p>
+ <a id="listing" target="_blank" rel="noopener" hidden><strong></strong><span></span></a>
+ <form id="request"><label for="city">Город доставки</label>
+ <input id="city" name="city" type="text" placeholder="Например, Казань" maxlength="80" autocomplete="address-level2" required>
+ <p id="draft"></p><button type="submit" class="primary">Открыть в Telegram ↗</button></form>
+ <small>Откроется чат с «Автовозом». Проверьте текст и нажмите «Отправить» в Telegram.</small>
+ <a class="website" href="https://avtovozom.com/request-quote?utm_source=drive&amp;utm_medium=game&amp;utm_campaign=primorye" target="_blank" rel="noopener">Заполнить заявку на сайте ↗</a>
+</dialog>
+<dialog id="help"><form method="dialog"><button aria-label="Закрыть">×</button></form><h2>Настройки</h2>
+<button id="raceFeedback" type="button" class="auto" aria-pressed="true" hidden><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><rect x="7" y="3" width="10" height="18" rx="3"/><path d="M4 8q-2 4 0 8M20 8q2 4 0 8M11 18h2"/></svg>Виброотклик<i aria-hidden="true"></i></button>
+<h3>Освещение</h3><div class="picker" id="lights" role="group" aria-label="Освещение" ><button type="button" data-choice="auto">Случайно</button><button type="button" data-choice="day">День</button><button type="button" data-choice="sunset">Закат</button><button type="button" data-choice="night">Ночь</button></div>
+<h3>Сезон</h3><div class="picker" id="seasons" role="group" aria-label="Сезон" ><button type="button" data-choice="auto">Случайно</button><button type="button" data-choice="summer">Лето</button><button type="button" data-choice="autumn">Осень</button></div>
+<button type="button" class="auto loadingHelp" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 19l7-4h12V7H9v8M12 19h5M3 7h3m-3-3 3 3-3 3"/><circle cx="10" cy="19" r="2"/><circle cx="19" cy="19" r="2"/></svg>Заезжать самому<i aria-hidden="true"></i></button>
+<p>Перед трапами автогаз отключится. Выставьте колёса по центру и плавно нажмите газ. Для новой попытки удерживайте тормоз, пока не включится R.</p>
+<button type="button" aria-describedby="steeringHint" class="auto steeringHelp" aria-pressed="true"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3.4 10.5Q12 7 20.6 10.5M4.5 12c4 .5 6 3.5 6 8.5m9-8.5c-4 .5-6 3.5-6 8.5"/><circle cx="12" cy="12.3" r="1"/></svg>Помощь в поворотах<i aria-hidden="true"></i></button>
+<p id="steeringHint">Машина помогает держаться на дороге. Автогаз замедляет её перед поворотами.</p>
+<h3>Вдоль залива</h3>
+<p><b>Погрузка.</b> Доставьте машину к автовозу. Отключите «Заезжать самому», если хотите доверить погрузку автопилоту.</p><p><b>На время.</b> Побейте рекорд. За столкновение прибавляется 0,5 или 1,5 секунды.</p><p><b>На траве</b> колёса сильнее скользят. Сбросьте газ и плавно поверните к дороге. Объезжайте деревья и камни. Сильный удар может закончить заезд.</p><p>Проведите пальцем вниз, чтобы посмотреть на крышу, или вбок для кругового обзора. Разведите два пальца, чтобы приблизить. Жесты работают и при открытой двери. Кнопка камеры меняет вид сзади и с капота. У Xiaomi SU7, BMW M4 и TANK 300 можно открыть дверь и сесть за руль.</p>
+<p class="desktop">W и S или ↑ и ↓ для газа и тормоза. A и D или ← и → для поворота. Пробел включает ручник. C меняет камеру, R перезапускает заезд. Esc для паузы.</p><p class="touch">Удерживайте голубую педаль газа справа. Левым пальцем нажимайте на стрелки или скользите между ними. Красная педаль тормозит. Для заноса на скорости удерживайте поворот или ненадолго нажмите ручник в повороте. Чтобы поймать машину, отпустите ручник и мягко поверните в сторону заноса.</p>
+<p><b>Пятаки.</b> На месте удерживайте ручник или пробел. Выберите сторону поворотом. Отпустите ручник и нажмите газ для выхода.</p>
+<p><b>Шашки.</b> В городе три попутные полосы. Во «Встречке» и на загородной трассе слева едут навстречу. В зачёт идут обгоны попутных машин. На следующий обгон в серии есть четыре секунды. Контакт с машиной прерывает серию.</p>
+<p><b>BMW M4</b> быстро реагирует на руль. В повороте коротко нажмите ручник и вернитесь на газ. Подруливайте в обратную сторону, чтобы поймать машину. На скорости долгий резкий поворот может сорвать машину в занос даже без ручника. Сбросьте газ и аккуратно поверните руль в сторону заноса.</p>
+<p><b>Задний ход.</b> Остановитесь и удерживайте тормоз ещё 0,4 секунды до появления R. На клавиатуре используйте S или ↓. Рулите стрелками. Отпустите тормоз, чтобы остановиться. Для движения вперёд нажмите газ, даже если включён автогаз.</p>
+<p>Автогаз поддерживает скорость. Зажмите газ, чтобы разогнаться сильнее. Тормоз всегда в приоритете. На большой скорости подруливайте на поворотах.</p>
+<p>В заезде на время можно поделиться результатом. Друг увидит вашу полупрозрачную машину на трассе, если у него есть доступ к игре.</p>
+<p>Вид сзади можно вращать мышью или пальцем прямо в заезде. Для пробы подвески выберите TANK 300, Jetour Dashing или Haval Big Dog II и включите гравий. Оранжевые флажки отмечают кочки.</p><button type="button" id="replayIntro">Повторить вступление</button><small>Авторская трасса по мотивам Приморья. В режиме «На время» после финиша можно продолжить на следующем круге без таймера. Игровые характеристики условны. Модель автомобиля не является предложением о продаже.<br><br>
+<a href="https://sketchfab.com/3d-models/toyota-corolla-2020-6d7d34ee42734d1ab28a6b1f1c5fc4fc" target="_blank" rel="noopener">Toyota Corolla 2020</a> от ItsDiyor, CC BY 4.0. Пересобраны колёса и материалы, настроена оптика.<br><br>
+Адаптированы оси, колёса, материалы и оптика.<br><br>
+<a href="https://sketchfab.com/3d-models/jetour-dashing-a8cd6bc24cbf44fc951631078caaffde" target="_blank" rel="noopener">Jetour Dashing</a> от Doniyor 3D, CC BY 4.0. Адаптированы геометрия и подвеска, заменены материалы.<br><br>
+<a href="https://sketchfab.com/3d-models/haval-ii-big-dog-2024-e147e86ccad6405dbb3b1a6ed67889cf" target="_blank" rel="noopener">Haval II Big Dog 2024</a> от ItsDiyor, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Оптимизация сетки, новые материалы, анимация дверей и колёс.<br><br>
+<a href="https://sketchfab.com/3d-models/changan-uni-v-b79fd15aeb454b49bc428030ed6afc44" target="_blank" rel="noopener">Changan UNI-V</a> от MattDoesBlender, CC BY 4.0. Оптимизация сетки, новые материалы и анимация колёс.<br><br>
+<a href="https://sketchfab.com/3d-models/su7-32058a794fe9465fa2c9eeeb5d69a887" target="_blank" rel="noopener">Xiaomi SU7</a> от Junk (lq15117732796) и <a href="https://sketchfab.com/3d-models/bmw-3-series-g20-2019-d696275f625b4e41a4f73d16ceacc8fc" target="_blank" rel="noopener">BMW 3 Series G20 (2019)</a> от canaquino, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Адаптация сетки, материалов, дверей, колёс, оптики и деформаций.<br><br>
+<a href="https://sketchfab.com/3d-models/tank-300-3f9709ecd88b4cbdb9b3f69650d0357e" target="_blank" rel="noopener">tank 300</a> от <a href="https://sketchfab.com/MattDoesBlender" target="_blank" rel="noopener">MattDoesBlender</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Адаптация кузова, материалов, дверей, руля и колёс, оптимизация сетки, приборы и деформации.<br><br>
+<a href="https://sketchfab.com/3d-models/bmw-m4-competition-m-package-5c0a2dafb1ad408d9fc9eeef9aee531b" target="_blank" rel="noopener">BMW M4 Competition M Package</a> от <a href="https://sketchfab.com/TheRealSRT" target="_blank" rel="noopener">𝙎𝙍𝙏 𝙋𝙚𝙧𝙛𝙤𝙧𝙢𝙖𝙣𝙘𝙚™</a>, <a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. Оптимизация Meshopt/WebP, адаптация геометрии и материалов, колёса и деформации. Панорамы Montorfano и <a href="https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky">Kloofendal 48d Partly Cloudy</a>, текстуры <a href="https://polyhaven.com/" target="_blank" rel="noopener">Poly Haven</a>, CC0. Звуки CC0 с Freesound от <a href="https://freesound.org/people/audible-edge/sounds/71738/">audible-edge</a>, <a href="https://freesound.org/people/craigsmith/sounds/438339/">craigsmith</a> и <a href="https://freesound.org/people/SamsterBirdies/sounds/591998/">SamsterBirdies</a>. Петли двигателя собраны из записей CC0 на Freesound от <a href="https://freesound.org/people/Andreabarata/sounds/335345/">Andreabarata</a>, <a href="https://freesound.org/people/willybilly1984/sounds/345329/">willybilly1984</a>, <a href="https://freesound.org/people/Kinoton/sounds/478597/">Kinoton</a>, <a href="https://freesound.org/people/justVova/sounds/761685/">justVova</a> и <a href="https://freesound.org/people/Beetlemuse/sounds/678961/">Beetlemuse</a>. Для потока адаптирована геометрия пяти моделей из гаража и транспорта Mint. Хвойные деревья, горы, вода и автовоз построены в Three.js. <a href="assets/Manrope-OFL.txt">Manrope</a>. <a href="lib/LICENSE">Three.js</a>.</small></dialog>
+<script type="module" src="./main.mjs?v=34"></script></body></html>

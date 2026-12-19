@@ -10,6 +10,9 @@ const nextConfig = {
       { protocol: "http", hostname: "127.0.0.1", port: "8000", pathname: "/**" },
     ],
   },
+  async rewrites() {
+    return [{ source: "/drive", destination: "/drive/index.html" }];
+  },
   async headers() {
     return [
       {
