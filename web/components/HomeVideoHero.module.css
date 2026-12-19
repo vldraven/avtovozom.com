@@ -269,18 +269,16 @@
     inset: auto;
     flex: 1 0 calc(47vw + var(--overlap));
     margin-block: calc(-1 * var(--header)) calc(-1 * var(--overlap));
+    /* Fill the space above the shot without stretching or blurring the frame. */
+    background: linear-gradient(#20496d, #3475a1 24%, #0f172a 60%);
   }
   .film {
-    /* Keep shorter shots below the controls without stretching the sky. */
-    --shot: var(--frame-height, 90vw);
-    --offset: clamp(0px, 90vw - var(--shot), var(--header));
-    top: clamp(0px, var(--offset), 100% - var(--fade) - var(--shot));
-    bottom: auto;
-    height: min(100% - var(--fade), var(--shot));
+    top: max(0px, 100% - var(--fade) - var(--frame-height, 90vw));
+    bottom: var(--fade);
     object-position: var(--focus-x, 77%) center;
     background-position: 77% center;
-    mask-image: linear-gradient(transparent, black min(48px, var(--offset)), black 86%, #0009 94%, transparent);
-    transition: top .25s linear, height .25s linear, object-position .25s linear;
+    mask-image: linear-gradient(transparent, black 12%, black 86%, #0009 94%, transparent);
+    transition: top .25s linear, object-position .25s linear;
   }
   .film video { object-position: inherit; }
   .film::after { display: none; }
