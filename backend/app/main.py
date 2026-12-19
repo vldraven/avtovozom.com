@@ -2525,6 +2525,19 @@ def register_push_device(
     if not token:
         raise HTTPException(status_code=400, detail="push_token required")
     device_name = (payload.device_name or "").strip()[:128]
+    # One installation can change owners after an offline logout. Serialize claims
+    # even when the token has no row yet (the existing unique key includes user_id).
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(12687, hashtext(:token))"),
+            {"token": token},
+        )
+    db.execute(
+        delete(UserPushDevice).where(
+            UserPushDevice.push_token == token,
+            UserPushDevice.user_id != current_user.id,
+        )
+    )
     row = db.execute(
         select(UserPushDevice).where(
             UserPushDevice.user_id == current_user.id,
@@ -6494,6 +6507,7 @@ def n8n_bot_guest_reply(
 def create_dealer_offer(
     request_id: int,
     payload: DealerOfferCreateIn,
+    background_tasks: BackgroundTasks,
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("dealer", "admin")),
 ):
@@ -6539,8 +6553,9 @@ def create_dealer_offer(
 
     if request.user_id:
         dealer_label = (current_user.company_name or current_user.display_name or current_user.full_name or "Дилер").strip()
-        notify_new_offer(
-            db,
+        background_tasks.add_task(
+            notify_new_offer,
+            db.get_bind(),
             recipient_user_id=request.user_id,
             request_id=request.id,
             dealer_label=dealer_label,
@@ -7382,6 +7397,7 @@ def chat_messages(
 @app.post("/chats/{chat_id}/messages", response_model=ChatMessageOut)
 async def send_chat_message(
     chat_id: int,
+    background_tasks: BackgroundTasks,
     text: str = Form(""),
     file: UploadFile | None = File(None),
     reply_to_message_id: int | None = Form(None),
@@ -7466,7 +7482,9 @@ async def send_chat_message(
     recipient_id = chat_message_recipient_user_id(chat, current_user.id)
     if recipient_id:
         preview = text_clean or (att_name or "Вложение")
-        notify_chat_message(db, recipient_user_id=recipient_id, chat_id=chat.id, preview=preview)
+        background_tasks.add_task(
+            notify_chat_message, db.get_bind(), recipient_user_id=recipient_id, chat_id=chat.id
+        )
         if chat.user_id is not None and recipient_id == chat.user_id:
             schedule_chat_email_notification(
                 db,
