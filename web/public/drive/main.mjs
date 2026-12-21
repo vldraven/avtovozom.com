@@ -1,7 +1,8 @@
 import {urbanAt} from './verge.mjs?v=30'
 import {paints,paintByName} from './paints.mjs?v=30'
 import {flow} from './traffic.mjs?v=30'
-import {district} from './urban.mjs?v=32'
+import {district} from './urban.mjs?v=38'
+import {frameBudget,pixelRatio} from './frame-budget.mjs?v=1'
 import {deviceFeedback} from './feedback.mjs?v=32'
 import {projectShadow} from './contact-shadow.mjs?v=30'
 import {pilot} from './pilot.mjs?v=34'
@@ -9,14 +10,14 @@ import {pose,seatWheels} from './rubber.mjs?v=30'
 import {navigatorChart,speedScale} from './cluster.mjs?v=30'
 import {rollingReflections} from './clearcoat.mjs?v=30'
 import {makeDoor} from './door.mjs?v=34'
-import {fleet,available} from './fleet.mjs?v=32'
+import {fleet,available} from './fleet.mjs?v=38'
 import {rebound} from './suspension.mjs?v=30'
 import {terminal} from './terminal.mjs?v=30'
 import {names,setupRequest} from './delivery.mjs?v=34'
 import {bindControls} from './controls.mjs?v=30'
 import * as T from 'three'
 import {rampFit,setLoading,selectRoad,at,L,init,simulate,shoulder,staged,rollingStart,coastFinish,clamp,time,readGhost,ghostPose,replayLink} from './drive.mjs?v=30'
-import {world} from './world.mjs?v=33'
+import {world} from './world.mjs?v=38'
 import {effects,engine} from './effects.mjs?v=35'
 const $=id=>document.getElementById(id), body=document.body
 $('reload').onclick=()=>location.reload()
@@ -107,7 +108,9 @@ async function play(){
  const selected=cars.get(initial,progress).catch(()=>null)
  const fallback=new Promise(resolve=>{light.onclick=()=>{cars.cancel();resolve(null)}})
  let dirty=true,captureDue=false
- const course=world(scene,!mobile,()=>{dirty=true;captureDue=true})
+ let highQuality=restore('drive-quality','auto')==='high'
+ const compact=()=>mobile&&!highQuality
+ const course=world(scene,!mobile,()=>{dirty=true;captureDue=true},compact())
  let vehicle=await Promise.race([selected,fallback])
  clearTimeout(offer);light.hidden=true
  let bootWarning=''
@@ -119,7 +122,7 @@ async function play(){
  }
  const {update,rain,asphalt}=await course,truck=terminal(scene)
  performance.mark('garage-ready')
- const urban=district(scene,()=>{dirty=true},asphalt)
+ const urban=district(scene,()=>{dirty=true},asphalt,compact)
  let mode=race||params.get('mode')==='time'?'time':params.get('mode')==='city'?'city':'load',dirt=params.get('road')==='gravel',tip=0,orbit=0,elevation=0,orbitBack=false,lastHome=0
  const loading=()=>mode!=='time'&&!free
  const offRoad=()=>id==='q3'||id==='tank'||id==='haval'||id==='jetour'
@@ -200,8 +203,8 @@ async function play(){
   best=Number(restore(recordKey(),0))||0
   $('record').textContent=g.city?'Шашки  /  До автовоза':loading()?'До автовоза':race?'Друг  '+time(race.target):best?'Рекорд  '+time(best):'Заезд на время'
  }
- let frameNo=0,hudTime=0,fpsWindow=0,samples=0,density=1,strain=0
- let highQuality=restore('drive-quality','auto')==='high'
+ let frameNo=0,hudTime=0
+ const budget=frameBudget(mobile)
  function qualityLabel(){
   $('quality').setAttribute('aria-pressed',String(highQuality))
   $('qualityMode').textContent=highQuality?'Высокое':'Авто'
@@ -210,16 +213,21 @@ async function play(){
  $('quality').onclick=()=>{
   highQuality=!highQuality
   save('drive-quality',highQuality?'high':'auto')
-  fpsWindow=samples=strain=0;density=1
+  budget.reset(true)
   qualityLabel();resize()
  }
- function resize(){dirty=true;
+ let drawWidth=0,drawHeight=0
+ function resize(){
   if(!innerWidth||!innerHeight)return
-  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()
-  const budget=mobile?(highQuality?3200000:1770000):(highQuality?6400000:3920000)
-  const dpr=min(devicePixelRatio,mobile?3:2,Math.sqrt(budget/(innerWidth*innerHeight)))
-  renderer.setPixelRatio(max(min(dpr,mobile?1.22:.72),density*dpr))
-  renderer.setSize(innerWidth,innerHeight,false)
+  const race=state!=='home'&&state!=='boarding'
+  const scale=pixelRatio(mobile,highQuality,race,innerWidth,innerHeight,devicePixelRatio,budget.scale)
+  if(drawWidth===innerWidth&&drawHeight===innerHeight&&renderer.getPixelRatio()===scale)return
+  budget.reset()
+  drawWidth=innerWidth;drawHeight=innerHeight;dirty=true
+  camera.aspect=drawWidth/drawHeight;camera.updateProjectionMatrix()
+  // Mobile web views may fire both resize and orientationchange. Commit
+  // scale and dimensions together so the old aspect never gets reallocated.
+  renderer.setDrawingBufferSize(drawWidth,drawHeight,scale)
  }
  resize();window.addEventListener('resize',resize)
  window.addEventListener('orientationchange',()=>setTimeout(()=>{resize();centreChoice()},350))
@@ -318,6 +326,8 @@ async function play(){
   $('victory').hidden=s!=='rollout'
   const enteringFromIntro=state==='boarding'&&s==='count'
   body.dataset.state=state=s;cd=0;acc=0
+  budget.reset(s==='home'||s==='count'||s==='end')
+  resize()
   if(s!=='run')$('dockGuide').hidden=true
   if(s==='pause'){
    for(const b of loadingButtons)b.hidden=!loading()
@@ -339,7 +349,7 @@ async function play(){
    touches.clear();orbit=elevation=tip=0;orbitBack=false;drag=null
    $('viewTip').hidden=$('slideHud').hidden=true;body.classList.remove('loaded')
    if(s==='home'){
-    altitude=0;magnification=1;angle=garageAngle();density=1;fpsWindow=samples=strain=0;resize()
+    altitude=0;magnification=1;angle=garageAngle()
     body.classList.toggle('first',first);centreChoice()
     mission()
    }
@@ -411,9 +421,12 @@ async function play(){
   model=ready;car=model.car
   coat.apply(model.paint)
   Object.assign(model.paint,{clearcoat:1,clearcoatRoughness:.064,envMapIntensity:1.27,roughness:id==='tank'?.219:.182})
+  model.trim=[]
   car.traverse(o=>{if(o.isMesh&&o.material.isMeshStandardMaterial&&!o.material.transparent){
    o.castShadow=true;o.receiveShadow=true
+   if(o.material!==model.paint)model.trim.push(o)
   }})
+  model.trimShadows=true
   scene.add(car);crash.bind(car);rider.mount(car,id);model.dent();palette()
   $('handling').textContent=id==='q3'?'Audi  /  Q3':id==='corolla'?'Toyota  /  Corolla':id==='jetour'?'Jetour  /  Dashing':id==='haval'?'Haval  /  Big Dog II':id==='univ'?'Changan  /  UNI-V':id==='g20'?'BMW 3 Series  /  G20':id==='su7'?'Электро  /  Быстрый старт':id==='m4'?'Спорт  /  Дрифт':id==='tank'?'Внедорожник  /  4×4':'Комфорт  /  Плавный ход'
   $('go').dataset.mode=id
@@ -643,20 +656,28 @@ async function play(){
   set('end')
  }
  const drawChart=navigatorChart($('track'))
+ const distance=new Intl.NumberFormat('ru-RU')
+ let chartAge=0
+ function label(id,value){
+  const el=$(id),text=String(value)
+  if(el.textContent!==text)el.textContent=text
+ }
  speedScale($('ring').parentElement)
  const ring=$('ring').getTotalLength()
  function hud(dt,gear){
   $('tachNeedle').setAttribute('transform','rotate('+(-138+276*clamp(id==='su7'?g.v/65:g.rpm/8000,0,1))+' 100 102)')
   body.classList.toggle('reverse',g.reverse)
-  $('gear').textContent=g.reverse?'R':id==='a06'||id==='su7'?'D':gear;$('rpm').style.strokeDasharray=ring;$('rpm').style.strokeDashoffset=ring*(1-(id==='a06'||id==='su7'?clamp(g.v/65,0,1):clamp(g.rpm/8000,0,1)))
-  $('speed').textContent=Math.round(g.v*3.6);$('timer').textContent=loading()?Math.ceil(L-g.s).toLocaleString('ru-RU')+' м':free?'Свободный заезд':time(g.t+g.penalty)
+  label('gear',g.reverse?'R':id==='a06'||id==='su7'?'D':gear)
+  $('rpm').style.strokeDasharray=ring;$('rpm').style.strokeDashoffset=ring*(1-(id==='a06'||id==='su7'?clamp(g.v/65,0,1):clamp(g.rpm/8000,0,1)))
+  label('speed',Math.round(g.v*3.6))
+  label('timer',loading()?distance.format(Math.ceil(L-g.s))+' м':free?'Свободный заезд':time(g.t+g.penalty))
   $('life').style.width=(100-g.damage)+'%';$('life').style.background=g.damage>68?'#ff6a48':'#76f5cc'
-  $('condition').textContent=(g.damage>=70?'Мотор повреждён · Кузов':'Кузов')+' '+Math.round(100-g.damage)+'%'
+  label('condition',(g.damage>=70?'Мотор повреждён · Кузов':'Кузов')+' '+Math.round(100-g.damage)+'%')
   $('meter').style.width=(100*g.s/L)+'%'
   const line=$('km')
   if(!loading()){
-   const label=steeringAssist?(auto?'Автогаз  ·  ':''):'Без помощи  ·  '
-   line.textContent=label+'До финиша  '+Math.max(0,Math.round(L-g.s)).toLocaleString('ru-RU')+' м'
+   const prefix=steeringAssist?(auto?'Автогаз  ·  ':''):'Без помощи  ·  '
+   line.textContent=prefix+'До финиша  '+distance.format(Math.max(0,Math.round(L-g.s)))+' м'
   }else if(g.s>L-155)line.textContent=g.s>L-30?'Заезд на платформу':'Плавно тормозим'
   else if(g.city)line.textContent=g.t-g.passTime<1.6?g.lastPass+'  ×'+g.chain+'    ·    Всего '+g.passes:'Обгонов '+g.passes+'   ·   Впритирку '+g.closePasses
   else if(!steeringAssist)line.textContent=auto?'Без помощи в поворотах  ·  Автогаз':g.v<1?'Без помощи  ·  Удерживайте газ':'Без помощи в поворотах'
@@ -689,7 +710,7 @@ async function play(){
   }
   $('zone').textContent=g.gravel?(g.s<840?'Лесной тракт':g.s<1330?'Ущелье':g.s<2500?'Сопки':g.s<3400?'Спуск':'Погрузка'):g.city&&(!g.highway||g.s>=3200)?(g.s<600?'Центр':g.s<900?'Объездная':g.s<1300?'Мост':g.s<3200?'Побережье':'Терминал'):g.s<900?'Побережье':g.s<1320?'Мост':g.s<2730?'Перевал':'Бухта'
   notice-=dt
-  if(notice<=0)$('notice').textContent=''
+  if(notice<=0)label('notice','')
   $('slideHud').hidden=!(g.linger>0&&g.combo>=1&&state==='run'&&notice<=0)
   if(!$('slideHud').hidden){
    raceType($('metres'),Math.floor(g.combo))
@@ -701,7 +722,10 @@ async function play(){
   if(state==='run'&&g.spinout&&notice<=0){$('notice').dataset.detail='Занос';raceType($('notice'),'Разворот',true);notice=.16;$('slideHud').hidden=true}
   if(state==='run')tip-=dt
   $('viewTip').hidden=state==='crash'||state==='count'||!dock.hidden||tip<=0||g.linger>0||g.donut>.05||g.align>.1||notice>0
-  drawChart(g)
+  chartAge+=dt
+  if(!compact()||state!=='run'||budget.level===0||chartAge>=1/15){
+   drawChart(g);chartAge=0
+  }
  }
  function raceType(el,value,word=false){
   const text=String(value)
@@ -718,17 +742,12 @@ async function play(){
   if(state==='home'&&!dirty&&(reduce.matches||now-lastHome<38)){requestAnimationFrame(frame);return}
   lastHome=now
   const dt=min(.27,(now-prev)*.001);prev=now
-  // Ignore compilation during boarding/countdown. Shed secondary passes before reducing resolution.
-  if(state==='run'&&cd>1&&!highQuality&&dt<.23){
-   fpsWindow+=dt;samples++
-   if(fpsWindow>(mobile?1:1.65)){
-    const fps=samples/fpsWindow
-    strain=clamp(strain+(fps<(mobile?35:28)?1:fps>49?-1:0),0,4)
-    const next=(mobile?[1,.93,.83,.74,.65]:[1,1,.93,.86,.79])[strain]
-    if(next!==density){density=next;resize()}
-    fpsWindow=samples=0
-   }
+  if(state==='run'&&cd>(mobile?.32:1)&&!highQuality&&!document.hidden){
+   const scale=budget.scale
+   budget.tick(dt)
+   if(scale!==budget.scale)resize()
   }
+  const strain=budget.level
   if((state==='home'&&scrolling)||(!dirty&&(state==='pause'||state==='end'))){requestAnimationFrame(frame);return}
   // Water keeps moving in the garage, but the car's shadow is static until a door or a model changes.
   renderer.shadowMap.needsUpdate=state!=='home'||dirty||!!inspect
@@ -780,7 +799,6 @@ async function play(){
    if(cd>4.46)showResult()
   }
   if(state==='dock'&&g.city)flow(g,dt)
-  if((state==='rollout'||state==='dock'||state==='end')&&density!==1){density=1;resize()}
   if(state==='rollout'){
    rollout+=dt
    const b=clamp(rollout/3.85,0,1)
@@ -795,7 +813,7 @@ async function play(){
   const gear=g.reverse?'R':g.gear
   reverseView+=((g.reverse?1:0)-reverseView)*(1-Math.exp(-dt*5.6))
   truck.visible=loading()&&g.s>L-490
-  pose(car,g);update(g.s,clock,loading(),rough(),car,g);urban.update(g)
+  pose(car,g);update(g.s,clock,loading(),rough(),car,g);urban.update(g,state==='count'&&mobile)
   if(!g.fall&&state!=='home'&&state!=='boarding')seatWheels(g,car)
   model.update(g.reverse?-g.v:g.v+g.spin*15,g.wheel,g.brake,dt,g.wheelLift,g.spin,g.rearLock,g.reverse)
   const ghost=model.ghost
@@ -929,7 +947,17 @@ async function play(){
    if(!mobile||hudTime>=1/32||state!=='run'){hud(hudTime,gear);hudTime=0}
   }
   projectShadow(car,g)
-  model.lod(inspect&&seat>.72?2:cam,state==='run'&&(id==='tank'&&!drag&&abs(orbit)<.01&&g.s<L-42||density<.81&&cam!==0))
+  const chase=cam===0&&!drag&&abs(orbit)<.01&&g.s<L-42
+  const roadView=compact()&&(state==='count'||state==='run'||state==='pause')
+  model.road?.use(roadView&&chase)
+  model.lod(inspect&&seat>.72?2:cam,state==='run'&&(id==='tank'&&chase||budget.scale<.81&&cam!==0))
+  // The moving shell casts the sun shadow. Contact shadows under tyres and
+  // chassis remain in place without drawing the interior in the shadow pass.
+  const castTrim=!roadView
+  if(model.trimShadows!==castTrim){
+   model.trimShadows=castTrim
+   for(const mesh of model.trim)mesh.castShadow=castTrim
+  }
   if(doorKit)doorKit.show(smooth((opening-.13)/.87)*(1-smooth((seat-.32)/.39)))
   const driving=state!=='home'&&!inspect
   rider.move(g,cam===0&&driving||state==='home'&&seat<.32,cam===2&&driving||seat>=.32)

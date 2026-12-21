@@ -1,6 +1,6 @@
 import {landmarks} from './landmarks.mjs?v=31'
 import {optics,utilityLights} from './optics.mjs?v=30'
-import {streetKit} from './street.mjs?v=32'
+import {streetKit} from './street.mjs?v=37'
 import {streets,urbanAt} from './verge.mjs?v=30'
 import {paints} from './paints.mjs?v=30'
 import * as T from 'three'
@@ -14,6 +14,8 @@ function bitmap(w,h,paint){
  return t
 }
 function facade(){
+ const rooms=bitmap(512,1024,()=>{})
+ const lights=rooms.image.getContext('2d')
  const map=bitmap(512,1024,c=>{
   let seed=123
   const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223|0)>>>0)/4294967296
@@ -23,19 +25,33 @@ function facade(){
   for(let y=0;y<1024;y+=64)for(let x=0;x<512;x+=32){
    c.fillStyle='rgba(4,22,40,'+rnd()*.32+')';c.fillRect(x,y,32,64)
    if(rnd()<.18){c.fillStyle='rgba(242,230,207,.37)';c.fillRect(x,y,32,8+rnd()*32)}
-   if(rnd()<.045){c.fillStyle='#e2c390';c.fillRect(x+1,y+3,30,43)}
+   const lit=rnd()<.12
+   if(lit){
+    const bounce=lights.createLinearGradient(x,y,x,y+46)
+    bounce.addColorStop(0,'#d7d9dc');bounce.addColorStop(.41,'#8a8081');bounce.addColorStop(1,'#41332c')
+    lights.fillStyle=bounce;lights.fillRect(x+3,y+4,29,43)
+    lights.fillStyle='#fdf5e2';lights.fillRect(x+6,y+9,21,2)
+    lights.fillStyle='#211d1b';lights.fillRect(x+5,y+33,25,14);lights.fillRect(x+9,y+23,8,10)
+    c.fillStyle='#ecd9b141';c.fillRect(x+3,y+4,29,43)
+   }
+   c.fillStyle='#172a4252';c.fillRect(x+3,y,29,7)
+   c.fillStyle='#cee5f871';c.fillRect(x+3,y+46,29,1)
    c.fillStyle='#142a39';c.fillRect(x,y,2,64);c.fillRect(x,y+49,32,15)
    c.fillStyle='#c4d4d4';c.fillRect(x+2,y,1,64);c.fillRect(x,y+47,32,2)
    if(y%256===0){c.fillStyle='#566679';c.fillRect(x,y,32,5)}
   }
  })
- map.wrapS=map.wrapT=T.RepeatWrapping
- const mat=new T.MeshStandardMaterial({map,roughness:.36,metalness:.39,envMapIntensity:.76})
+ for(const tex of [map,rooms])tex.wrapS=tex.wrapT=T.RepeatWrapping
+ const mat=new T.MeshStandardMaterial({map,emissiveMap:rooms,emissive:0xffdfb3,roughness:.29,metalness:.43,envMapIntensity:.81})
  mat.onBeforeCompile=s=>{
   s.vertexShader=s.vertexShader.replace('#include <uv_vertex>',`
    #include <uv_vertex>
    float sx=length(instanceMatrix[0].xyz),sy=length(instanceMatrix[1].xyz),sz=length(instanceMatrix[2].xyz);
-   vMapUv=uv*vec2((abs(normal.x)>.5?sz:sx)/25.,sy/55.);
+   float paneColumns=max(1.,round((abs(normal.x)>.5?sz:sx)/1.63));
+   float buildingIndex=floor(instanceMatrix[3].z*.13+instanceMatrix[3].x);
+   vMapUv=(vec2(uv.x,uv.y-1.)*vec2(paneColumns,max(1.,round(sy/3.46)))+
+     mod(vec2(buildingIndex,buildingIndex*7.),16.))/16.;
+   vEmissiveMapUv=vMapUv;
   `)
  }
  return mat
@@ -83,10 +99,10 @@ function finish(colour,axle,id){
  m.tailSignal=optics(m,id,true)
  return m
 }
-async function readPool(progress){
- const r=await fetch('./assets/boulevard.bin?v=5')
+async function readPool(progress,compact){
+ const r=await fetch(compact?'./assets/boulevard-mobile.bin?v=1':'./assets/boulevard.bin?v=5',{cache:'force-cache'})
  if(!r.ok)throw Error('traffic '+r.status)
- const total=Number(r.headers.get('content-length'))||12662905
+ const total=Number(r.headers.get('content-length'))||(compact?3937366:12662905)
  let loaded=0
  const meter=new TransformStream({transform(chunk,writer){
   loaded+=chunk.byteLength;progress(Math.min(95,Math.floor(95*loaded/total)))
@@ -113,6 +129,8 @@ async function readPool(progress){
   const far=new T.BufferGeometry()
   for(const [attr,buffer] of Object.entries(geometry.attributes))far.setAttribute(attr,buffer)
   far.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nfar*4)),1));j+=nfar*4
+  geometry.computeBoundingSphere()
+  far.boundingSphere=geometry.boundingSphere
   geometry.far=far
   const body=new T.Mesh(geometry)
   body.userData.axle=[front,rear,radius];body.castShadow=body.receiveShadow=true;rows[id]=body
@@ -147,7 +165,8 @@ function avenueFacade(i,redraw){
   s.vertexShader=s.vertexShader.replace('#include <uv_vertex>',`
    #include <uv_vertex>
    float span=abs(normal.x)>.5?length(instanceMatrix[2].xyz):length(instanceMatrix[0].xyz);
-   vMapUv=vec2(uv.x*round(span/19.),(uv.y-1.)*length(instanceMatrix[1].xyz)/24.);
+   float shift=mod(floor(instanceMatrix[3].z*.17+instanceMatrix[3].x),8.);
+   vMapUv=vec2(uv.x*max(1.,round(span/19.))+shift*.125,(uv.y-1.)*length(instanceMatrix[1].xyz)/24.);
    vEmissiveMapUv=vMapUv;
   `)
  }
@@ -155,6 +174,7 @@ function avenueFacade(i,redraw){
   let seed=8243+i
   const r=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296)
   const c=tex.image.getContext('2d'),e=glow.image.getContext('2d')
+  e.clearRect(0,0,1024,1024)
   c.fillStyle=i?'#a59989':'#956c50';c.fillRect(0,0,1024,1024)
   if(photo)for(let x=0;x<1024;x+=256)for(let y=0;y<1024;y+=256)c.drawImage(photo,x,y,256,256)
   for(let y=0;y<1024;y+=128){
@@ -163,6 +183,7 @@ function avenueFacade(i,redraw){
    for(let x=0;x<1024;x+=128){
     const w=i?88:78,X=x+(128-w)*.5,Y=y+15
     c.fillStyle='#2d2827';c.fillRect(X-4,Y-3,w+8,97)
+    c.fillStyle='#0d0e128c';c.fillRect(X-6,Y-4,w+12,12)
     const g=c.createLinearGradient(0,Y,0,Y+91)
     g.addColorStop(0,r()<.25?'#486277':'#96a9ab');g.addColorStop(.58,r()<.5?'#3d515f':'#2b3d4b');g.addColorStop(1,'#162430')
     c.fillStyle=g;c.fillRect(X,Y,w,91)
@@ -171,13 +192,22 @@ function avenueFacade(i,redraw){
      c.fillRect(X,Y,w,h)
      for(let a=0;a<h;a+=4)c.fillRect(X,Y+a,w,1)
     }
-    if(r()<.33){
-     e.fillStyle=r()<.6?'#fff1cd':'#c1d9ff'
-     e.fillRect(X,Y,w,90)
-     e.fillStyle='#765847';e.fillRect(X,Y+64+r()*12,w,22)
-     e.fillStyle='#40362b';e.fillRect(X+r()*w*.5,Y+42,7+r()*22,48)
+    if(r()<.39){
+     const room=e.createLinearGradient(X,Y,X,Y+89)
+     room.addColorStop(0,'#605045')
+     room.addColorStop(.26,r()<.68?'#fff4da':'#b7d7ff')
+     room.addColorStop(1,'#886f60')
+     e.fillStyle=room;e.fillRect(X,Y,w,90)
+     e.fillStyle='#473937';e.fillRect(X,Y+65,w,25)
+     e.fillStyle='#211e1e';e.fillRect(X+r()*w*.58,Y+42,12+r()*20,48)
+     e.fillStyle='#fffae1';e.fillRect(X+11,Y+17,w-22,2)
     }
     for(const ctx of [c,e]){
+     ctx.fillStyle='#0c142569';ctx.fillRect(X,Y,w,9);ctx.fillRect(X,Y,6,90)
+     if(i){
+      ctx.fillStyle='#dcd1b851';ctx.fillRect(X+6,Y+9,11,78);ctx.fillRect(X+w-14,Y+9,10,78)
+      ctx.fillStyle='#63595347';ctx.fillRect(X+10,Y+9,2,78);ctx.fillRect(X+w-9,Y+9,2,78)
+     }
      ctx.fillStyle='#17212b';ctx.fillRect(X+w/2-2,Y,4,91);ctx.fillRect(X,Y+23,w,3)
     }
     c.fillStyle='#fffcdd9f';c.fillRect(X,Y,2,89)
@@ -191,18 +221,19 @@ function avenueFacade(i,redraw){
  new T.ImageLoader().load('./assets/'+(i?'brick_wall_09':'red_bricks_02')+'.jpg',photo=>{paint(photo);redraw()})
  return mat
 }
-export function district(scene,redraw,asphalt){
+export function district(scene,redraw,asphalt,compact=()=>false){
  const city=new T.Group();scene.add(city);city.visible=false
  const box=new T.BoxGeometry(),plane=new T.PlaneGeometry(),glass=facade()
  const steel=new T.MeshStandardMaterial({color:0x536171,metalness:.51,roughness:.54})
  const stone=new T.MeshLambertMaterial({color:0xffffff})
  const lit=new T.MeshBasicMaterial({color:0xfff1d5})
  const white=new T.MeshLambertMaterial({color:0xe0dfd2})
- const tiles=new T.MeshLambertMaterial({color:0x90949a,side:T.DoubleSide})
+ const tiles=new T.MeshLambertMaterial({color:0x90949a,side:T.DoubleSide,vertexColors:true})
  const sections=new Map(),tmp=new T.Object3D()
  const palettes=[0xb6d3e6,0xc2cdd1,0x8699ae,0xa8acb2,0xd0cec0,0x99b4b9]
  const frames=[0xe5e3db,0x626972,0x8799a3,0xbda584,0x54636b]
  const street=streetKit(bitmap,box,stone,steel,lit)
+ const branch=new T.CylinderGeometry(.54,1,1,4,1,true),twig=new T.PlaneGeometry(1,1)
  const leftWhite=white.clone()
  const bricks=[],dividers=new T.MeshBasicMaterial({color:0xffce70})
  const poolLight=new T.MeshBasicMaterial({map:bitmap(128,128,c=>{
@@ -247,15 +278,20 @@ export function district(scene,redraw,asphalt){
    parts.get(mat).items.push([tmp.matrix.clone(),new T.Color(tint)])
   }
   for(const side of [-1,1]){
-   const pos=[],faces=[],uv=[]
+   const pos=[],faces=[],uv=[],paverTone=[]
    for(let i=0;i<=100;i++){
     const s=start+2*i
     const y=s>898&&s<1302?-.1:side>0&&s>=3358&&s<=3510?0:.119
     const reach=s>898&&s<1302?9.28:38
-    for(const [l,h] of [[6.26,-.013],[6.31,y],[reach,y]]){
+    // Ground the arcade in a soft shadow. The curb and the two walking
+    // paths keep the same profile and surface heights as the contact solver.
+    const border=Math.min(reach-.2,8.4)
+    for(const [l,h,tone] of [[6.26,-.013,.46],[6.31,y,.92],[border,y,1],[Math.min(reach-.1,11.9),y,.56],[reach,y,.35]]){
      const p=at(s,l*side,h);pos.push(p.x,p.y,p.z);uv.push(l/4,s/4)
+     const shade=tone*(.94+.06*Math.sin(s*.78+side))
+     paverTone.push(shade*.98,shade,shade*1.025)
     }
-    if(i)for(let k=i*3;k<i*3+2;k++)faces.push(k-3,k-2,k,k-2,k+1,k)
+    if(i)for(let k=i*5;k<i*5+4;k++)faces.push(k-5,k-4,k,k-4,k+1,k)
     if(i===100)continue
     const bridge=s>892&&s<1306,turnoff=side>0&&s>=3358&&s<=3510
     if(i%5===0)piece(side<0?leftWhite:white,s,side*1.81,.018,.13,.01,4,0xffffff,true)
@@ -374,16 +410,43 @@ export function district(scene,redraw,asphalt){
       building={s,l,p:at(s,l)}
       piece(brick?bricks[quarter%2]:glass,s,l,h*.5-3,19,h+6,depth,brick?0xffffff:palettes[Math.floor(rand()*palettes.length)])
       if(brick){
+       // Deep jambs on the side wall catch light on the approach. Match
+       // the 3 m course spacing in the masonry, starting below the parapet.
+       const front=s-depth*.5
+       for(const x of [-7.12,-2.37,2.37,7.12]){
+        piece(stone,front-.11,l+x,h*.5-.1,.27,h+.72,.29,tint)
+        piece(stone,front-.29,l+x,h-.51,.44,.35,.19,tint)
+       }
+       for(let drop=3;drop<h-4;drop+=6){
+        piece(stone,front-.16,l,h-drop,19.52,.19,.41,tint)
+        piece(stone,s,l-side*9.67,h-drop,.42,.19,depth+.36,tint)
+        piece(steel,s,l-side*9.69,h-drop-.14,.34,.075,depth+.26,0x4c5257)
+       }
        for(let floor=6;floor<h-4;floor+=6){
         for(let dz of [-.31,.31]){
          const z=s+dz*depth,x=l-side*9.8
          piece(stone,z,x,h-floor,1.55,.17,3.72,tint)
          piece(steel,z,x-side*.75,h-floor+.91,.091,.08,3.72)
+         for(const end of [-1,1])piece(steel,z+end*1.81,x,h-floor+.91,1.55,.08,.085)
+         if((s+floor+(dz>0?6:0))%18===0){
+          piece(stone,z,x-side*.46,h-floor+.34,.39,.39,1.71,0x99563e)
+          piece(stone,z,x-side*.46,h-floor+.59,.42,.18,1.77,0x44582d)
+         }
          for(let b=-1.7;b<=1.71;b+=.43)piece(steel,z+b,x-side*.75,h-floor+.48,.059,.87,.059)
         }
        }
       }
       piece(stone,s,l,h,19.6,.92,depth+.4,tint)
+      piece(steel,s,l,h+.51,19.82,.15,depth+.64,0x99a5a9)
+      if(!brick){
+       // Return the curtain wall round the corner, with projecting metal
+       // reveals. Vary the spacing by district, not by frame.
+       const spacing=quarter===1?3.16:4.74
+       for(let u=-9.48;u<9.49;u+=spacing){
+        piece(stone,s-depth*.5-.17,l+u,h*.5-1,.21,h+2,.45,tint)
+       }
+       for(let y=h-7;y>4;y-=7)piece(steel,s-depth*.5-.22,l,y,19.36,.18,.56,0xaec2ca)
+      }
       piece(steel,s,l,h+1,10,2,8)
       // Roof service enclosures, cooling fins and setback spandrels.
       for(const k of [-1,1]){
@@ -449,6 +512,7 @@ export function district(scene,redraw,asphalt){
    if(!paved)continue
    const geo=new T.BufferGeometry()
    geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+   geo.setAttribute('color',new T.Float32BufferAttribute(paverTone,3))
    geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setIndex(faces);geo.computeVertexNormals()
    const walk=new T.Mesh(geo,tiles);walk.receiveShadow=true;group.add(walk)
   }
@@ -503,10 +567,29 @@ export function district(scene,redraw,asphalt){
   }
   for(const [mat,{geom,items}] of parts){
    const mesh=new T.InstancedMesh(geom,mat,items.length)
+   if(mat===street.leaf||mat===street.bark){
+    mesh.userData.full=geom
+    mesh.userData.far=mat===street.leaf?twig:branch
+   }
+   // Draw thin railings and fittings only up close. Keep each material in
+   // one instanced draw, with a prefix containing the larger pieces.
+   if(geom===box&&(mat===steel||mat===stone)){
+    let count=0
+    for(let i=0;i<items.length;i++){
+     const e=items[i][0].elements
+     const x=e[0]**2+e[1]**2+e[2]**2,y=e[4]**2+e[5]**2+e[6]**2,z=e[8]**2+e[9]**2+e[10]**2
+     if(Math.max(x,y,z)<4&&x*y+x*z+y*z<.16)continue
+     const item=items[i];items[i]=items[count];items[count++]=item
+    }
+    mesh.userData.large=count
+   }
    items.forEach(([matrix,tint],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,tint)})
+   if(mesh.userData.large!==undefined)mesh.computeBoundingSphere()
    mesh.castShadow=mat===steel||mat===stone||mat===glass||mat===street.leaf||mat===street.bark||bricks.includes(mat)
    mesh.receiveShadow=mat!==lit
-   mesh.layers.enable(1);group.add(mesh)
+   mesh.userData.closeOnly=street.detail.has(mat)
+   if(!mesh.userData.closeOnly)mesh.layers.enable(1)
+   group.add(mesh)
   }
  }
 
@@ -531,10 +614,12 @@ export function district(scene,redraw,asphalt){
  let job,models,layout,listener,percent=0
  function prepare(progress){
   if(progress){listener=progress;listener(percent)}
-  if(!job)job=readPool(value=>{
+  const report=value=>{
    if(value===percent)return
    percent=value;listener?.(value)
-  }).then(rows=>{models=rows;percent=100;redraw()})
+  }
+  if(!job)job=(compact()?readPool(report,true).catch(()=>readPool(report,false)):readPool(report,false))
+    .then(rows=>{models=rows;percent=100;redraw()})
     .catch(err=>{job=null;percent=0;throw err})
     .finally(()=>{listener=null})
   return job
@@ -631,7 +716,7 @@ export function district(scene,redraw,asphalt){
   rig.beams.visible=!!o.against||night.value>.3
  }
  const bus={type:2,s:3551,l:7.78,parked:true,skew:0}
- return {prepare,get ready(){return !!models},update(g){
+ return {prepare,get ready(){return !!models},update(g,staging=false){
   city.visible=!!g.city
   if(!city.visible)return
   if(layout!==currentRoad){
@@ -645,21 +730,28 @@ export function district(scene,redraw,asphalt){
    sections.clear();layout=currentRoad
   }
   for(let k=Math.max(-200,Math.floor((g.s-105)/200)*200);k<g.s+465&&k<L+200;k+=200)if(!sections.has(k))build(k)
+  const dark=g.light==='night',warm=g.light==='sunset'
+  const mobile=compact()
   for(const [k,group] of sections){
    group.visible=k<g.s+465&&k>g.s-305
+   const far=mobile&&(k-g.s>85||k-g.s< -285)
+   const near=k-g.s<135
    if(group.visible)for(const obj of group.children){
+    if((obj.userData.closeOnly&&!near)||(obj.material===poolLight&&!dark&&!warm)){obj.visible=false;continue}
+    if(obj.userData.large!==undefined)obj.count=far?obj.userData.large:obj.instanceMatrix.count
+    if(obj.userData.far)obj.geometry=far?obj.userData.far:obj.userData.full
     obj.visible=obj.material===dividers?g.oncoming:obj.material===leftWhite?!g.oncoming:urbanAt(g,k)||obj.material===white
    }
   }
-  const dark=g.light==='night',warm=g.light==='sunset'
   for(const brick of bricks)brick.emissiveIntensity=dark?1.23:warm?.54:.13
   street.colour(dark,warm,g.autumn)
-  glass.emissive.setHex(0xffdbad);glass.emissiveMap=glass.map;glass.emissiveIntensity=dark?.33:warm?.21:.11
+  glass.emissiveIntensity=dark?1.53:warm?.75:.11
   poolLight.opacity=dark?.82:warm?.28:0
   if(!models)return
   night.value=g.light==='night'?1:g.light==='sunset'?.43:0
   used.fill(0)
-  if(g.t>0)for(const o of g.traffic)if(o.s>=0&&o.s>g.s-44&&o.s<g.s+235&&o.s<=3495)vehicle(o,Math.abs(g.s-o.s))
+  // Warm the traffic shaders during the countdown, before acceleration begins.
+  if(g.t>0||staging)for(const o of g.traffic)if(o.s>=0&&o.s>g.s-44&&o.s<g.s+235&&o.s<=3495)vehicle(o,Math.abs(g.s-o.s))
   if(g.s>3280)vehicle(bus)
   fleet.forEach((line,i)=>{for(let j=used[i];j<line.length;j++)line[j].visible=false})
  }}
