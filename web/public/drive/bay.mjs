@@ -19,12 +19,14 @@ function meshData(){
 // Map intact crowns, including all transparent outer twigs, onto curved
 // radial fans. Each fan bends away from the trunk. The old tiny rectangles
 // chopped branch tips off and stretched the bark across the needles.
-export function evergreen(type,close){
+export function evergreen(type,close,distant=false){
  const {point,tri,finish}=meshData(),uv=[],rng=random(71+type*247)
  const [left,right,mid]=[[2,562,248],[570,980,784],[995,1534,1288],[570,980,784]][type]
  const width=(right-left)/1024
  const tint=color([0xd1e4e6,0xe5eedc,0xdbe6ec,0xbddad2][type])
- const N=close?5:3,steps=close?24:8
+ // The cutout already carries fine needles. Preserve the central spine and
+ // both silhouette edges at long range, only subdivide the near crowns.
+ const N=close?5:3,steps=close?15:distant?2:5,half=close?2:1
  const lean=[.023,.005,-.051,-.025][type]
  const axis=h=>lean*h+.006*sin(7*h)
  const twist=h=>.07*sin(4*h)
@@ -53,12 +55,16 @@ export function evergreen(type,close){
    const t=j/steps,y=t*height
    const uMid=type===2?1158+207*t+41*sin(4*t):mid
    const col=tint.clone().multiplyScalar((.61+Math.sqrt(t)*.67)*base)
-   for(let k=-2;k<=2;k++){
+   for(let colIndex=-half;colIndex<=half;colIndex++){
+    const k=2*colIndex/half
     const u=k<0?uMid+(uMid-left)*k*.5:uMid+(right-uMid)*k*.5
     const r=(u-uMid)/1024*scale
     const q=a+twist(y)+k*arc*(.37+sin(t*4+1.4*i)*.42)
     const idx=v(cos(q)*r,y+(k*k*.25)*.013*sin(j*1.31+i),sin(q)*r,u,t,col)
-    if(k>-2&&j){tri(idx-6,idx-1,idx);tri(idx-6,idx,idx-5)}
+    if(colIndex> -half&&j){
+     const prev=idx-(half*2+1)
+     tri(prev-1,idx-1,idx);tri(prev-1,idx,prev)
+    }
    }
   }
  }
@@ -146,22 +152,27 @@ export function bay(scene,sky,fast,rock,horizon){
  // Successive ridges are real geometry, with an uneven foreshore below the water.
  for(let range=0;range<3;range++){
   const {point,tri,finish}=meshData()
-  const steps=fast?798:520,rows=fast?50:32
+  const steps=(fast?730:510)-range*(fast?95:65),rows=(fast?35:25)-range*5
   const deep=color([0x304f50,0x526e7b,0x7b96a5][range])
   const stone=color([0x7d8d7b,0x9aabb0,0xc1d0d9][range])
   const offsets=[502,784,1100]
   for(let i=0;i<=steps;i++){
    const z=1200-i*6200/steps,theta=.0053*z+range*3.12
    const shore=-offsets[range]+sin(theta)*86+sin(theta*2.15)*63+sin(theta*7.13)*19
-   const mass=(range+1)*(.67+.19*sin(theta+.8)+.146*sin(theta*2.1)+.062*cos(theta*4.2))
+   const mass=[.94,1.63,2.46][range]*(.90+.15*sin(theta+.8)+.13*sin(theta*2.1)+.063*cos(theta*4.2))
    for(let j=0;j<=rows;j++){
     const v=j/rows,x=shore-v*(386+range*64)
-    const q=theta+v*1.25
-    const ridge=sin(PI*v)*(.76+.16*sin(q*4)+.084*cos(q*5.3)+.047*sin(q*12.76))
-    const rockFold=sin(31*q+sin(v*26))*4+cos(14*q-17*v)*6+sin(q*8.1+v*6.2)*10
-    const strata=relief(x/82,z/98)*41+relief(x/40,z/44)*20+relief(x/20,z/18)*9
-    const y=-14+sin(PI*v)*mass*(ridge*114+rockFold*.62+strata*.59+(rnd()-.5)*4)+7*sin(q*3.4)
-    const c=deep.clone().lerp(stone,min(.94,max(0,(ridge-.43)*1.9+.15*sin(q*6.3)+.2*rnd()))).multiplyScalar(.87+.2*rnd())
+    // Warp a watershed along the ridge. Spurs run down to the coast rather
+    // than repeating the same sine wave from the shore to the crest.
+    const apron=sin(PI*v),inland=-offsets[range]-v*410
+    const q=z+relief(inland/152,z/246)*33+28*v
+    const saddle=relief(q/185,inland/255)
+    const gully=1-abs(relief(q/83,inland/149))
+    const scree=relief(q/32,x/71)*5+relief(q/14,x/34)*2.5
+    const crest=1-Math.hypot(2*v-1+.21*saddle,.09)
+    const ridge=apron*(.44+.56*crest)
+    const y=-12+mass*(ridge*(106+49*saddle+32*gully)+apron*(scree+10*relief(q/91,inland/101)))+5*sin(theta*3.4)
+    const c=deep.clone().lerp(stone,min(.94,max(0,(ridge-.46)*1.4+.26*gully))).multiplyScalar(.58+.38*gully+.12*rnd())
     const k=point(x,y,z,c)
     if(i&&j){tri(k-rows-2,k-1,k);tri(k-rows-2,k,k-rows-1)}
    }
@@ -172,20 +183,29 @@ export function bay(scene,sky,fast,rock,horizon){
   for(let i=0;i<p.count;i++)uv.push(p.getZ(i)/84,(p.getY(i)-p.getX(i)*.42)/83)
   terrain.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
   const mat=new T.ShaderMaterial({side:T.DoubleSide,vertexColors:true,uniforms:{horizon,rockMap:{value:rock},layer:{value:range}},
-   vertexShader:`varying vec2 st;varying vec3 tint,face;varying float distanceToEye;
-    void main(){st=uv;tint=color;face=normal;vec4 mv=modelViewMatrix*vec4(position,1.);distanceToEye=length(mv.xyz);gl_Position=projectionMatrix*mv;}`,
-   fragmentShader:`uniform vec3 horizon;uniform sampler2D rockMap;uniform float layer;varying vec2 st;varying vec3 tint,face;varying float distanceToEye;
+   vertexShader:`varying vec2 st;varying vec3 tint,face;varying float distanceToEye,altitude;
+    void main(){st=uv;tint=color;face=normal;altitude=position.y;vec4 mv=modelViewMatrix*vec4(position,1.);distanceToEye=length(mv.xyz);gl_Position=projectionMatrix*mv;}`,
+   fragmentShader:`uniform vec3 horizon;uniform sampler2D rockMap;uniform float layer;varying vec2 st;varying vec3 tint,face;varying float distanceToEye,altitude;
     void main(){
-     vec3 n=normalize(face);float light=.46+.85*max(0.,dot(n*sign(n.y),normalize(vec3(-.62,.48,-.61))));
-     float rough=texture2D(rockMap,st*1.73).r*.81+texture2D(rockMap,st*.57).r*.71;
-     float grit=texture2D(rockMap,st*7.83).g;
+     vec3 n=normalize(face);
+     float rough=texture2D(rockMap,st*vec2(1.19,.68)).r;
+     float grit=texture2D(rockMap,st.yx*vec2(3.4,6.8)).g;
+     float seam=texture2D(rockMap,st*.236).g;
+     vec3 sun=normalize(vec3(horizon.b<.5?.42:-.46,.55,-.83));
+     float light=.38+.92*max(0.,dot(n,sun));
      float slope=1.-abs(n.y);
-     float stone=smoothstep(.48,.94,slope+.44*grit+.47*rough);
-     vec3 hue=mix(tint*vec3(.60,.89,.53),vec3(.30,.305,.285),stone)*light*(.30+1.92*rough+.59*grit);
-     float haze=clamp(.115+.103*layer+.72*smoothstep(360.,2020.,distanceToEye),.115,.97);
-     hue=mix(hue,vec3(.082,.134,.128),.22);
-     hue*=.84+.38*smoothstep(.12,.56,grit+rough);
-     gl_FragColor=vec4(mix(hue,vec3(.395,.49,.56),haze)*horizon,1.);
+     float rockiness=smoothstep(.32,.81,slope+.37*grit+.24*rough+.00062*altitude);
+     vec3 pine=tint*vec3(.39,.61,.38)*(.56+grit*1.69+seam*.48);
+     vec3 crag=mix(vec3(.07,.089,.103),vec3(.41,.39,.342),smoothstep(.04,.62,rough+.34*grit));
+     vec3 hue=mix(pine,crag,rockiness);
+     float snow=smoothstep(171.,243.,altitude+rough*82.+grit*49.-slope*123.);
+     hue=mix(hue,vec3(.83,.88,.93),snow)*light*(.74+.58*seam);
+     float mist=1.-smoothstep(0.,84.+layer*39.,altitude);
+     float haze=.042+.053*layer+.51*smoothstep(390.,2200.,distanceToEye)+.095*mist;
+     vec3 air=mix(vec3(.226,.316,.397),vec3(.52,.62,.68),mist*.43);
+     vec3 col=mix(hue,air,haze);
+     col=mix(col,vec3(.4,.51,.588),smoothstep(1950.,2900.,distanceToEye));
+     gl_FragColor=vec4(col*horizon,1.);
      #include <tonemapping_fragment>
      #include <colorspace_fragment>
     }`})

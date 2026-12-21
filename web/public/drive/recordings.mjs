@@ -15,6 +15,48 @@ export function driftEnvelope(){
   return level
  }
 }
+// Independent contact, chassis and friction envelopes. The noise bed is
+// shared with the engine so a collision never allocates PCM on the road.
+export function strike(ac,out,noise,clips,h){
+ const t=ac.currentTime,p=Math.min(1,Math.max(.035,h.force/20))
+ const rub=Math.min(1,(h.tangential||0)/21)
+ const kerb=h.kind==='curb',wood=h.kind==='tree',sign=h.kind==='sign'
+ const glancing=h.scrape||sign
+ const pan=Math.max(-.74,Math.min(.74,(h.localX??h.side*.8)*.71))
+ const bus=ac.createStereoPanner?.()
+ if(bus){bus.pan.value=pan;bus.connect(out)}
+ const pitch=.94+Math.random()*.12
+ function layer(delay,freq,q,gain,attack,decay){
+  const src=ac.createBufferSource(),amp=ac.createGain(),band=ac.createBiquadFilter()
+  const a=t+delay,b=a+attack,end=b+decay
+  src.buffer=noise;band.type='bandpass';band.Q.value=q
+  band.frequency.setValueAtTime(freq*pitch,a)
+  band.frequency.exponentialRampToValueAtTime(freq*.66,end)
+  amp.gain.setValueAtTime(0,a);amp.gain.linearRampToValueAtTime(gain,b)
+  amp.gain.exponentialRampToValueAtTime(.0001,end)
+  src.connect(band);band.connect(amp);amp.connect(bus||out)
+  src.start(a,Math.random()*4);src.stop(end+.002)
+ }
+ const weight=Math.sqrt(p)
+ // Dull wheel knock, dry trunk or short sheet-metal slap.
+ layer(0,kerb?390:wood?740:sign?2500:1580,.82,(.18+.95*weight)*(glancing?.5:1),.001,.078+.087*p)
+ if(!glancing){
+  layer(.004,kerb?128:wood?158:103,1.12,1.15+4.5*weight,.006,.21+.33*p)
+  layer(.018,kerb?230:wood?470:h.zone==='door'?345:265,1.7,.32+1.75*weight,.008,.25+.28*p)
+ }
+ if(!kerb){
+  const texture=wood?.37:sign?.52:1
+  clips.play('crumple',texture*(glancing?.13+.19*rub:.13+.74*weight),
+   pitch*(glancing?1.32:1.09-.32*p),pan,glancing?.14+Math.random()*.19:0,
+   glancing?.23+.19*rub:.31+.86*p)
+ }
+ if(h.scrape||rub>.27&&!wood&&!kerb){
+  layer(.009,1100,1,.17+.37*rub,.032,.34+.74*rub)
+  layer(.024,3150,2,.09+.16*rub,.021,.26+.59*rub)
+ }
+ if(p>.55&&!glancing&&!kerb&&!h.rear&&h.zone!=='door')
+  layer(.046,5500,.9,.24*p,.003,.25+.21*p)
+}
 export function recordings(ac,out){
  const samples={}
  let source,gain

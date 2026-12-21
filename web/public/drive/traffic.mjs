@@ -68,6 +68,7 @@ export function traffic(opposing=false){
 // Keep impact momentum out of the lane controller. Suspension pitch
 // settles first, then the tyres scrub off sideways speed and yaw.
 function recover(o,dt){
+ if(!o.shock&&!o.hazards&&!o.spin&&!o.recoil&&!o.push&&!o.skew&&!o.tilt)return
  o.hazards=Math.max(0,(o.hazards||0)-dt)
  o.tilt=(o.tilt||0)*exp(-dt*6.4)
  o.spin=(o.spin||0)*exp(-dt*2.05)
@@ -122,6 +123,7 @@ export function flow(g,dt,impact){
  if(!list)return
  if(!g.convoyMoving&&g.s<3.8)return
  g.convoyMoving=true
+ let lastStation=-Infinity,unordered=false
  for(const o of list){
   if(o.against&&o.s< -12){
    if(g.s>3110)continue
@@ -130,8 +132,10 @@ export function flow(g,dt,impact){
    o.s-=3610;respawn(o);o.departure=0
   }
   recover(o,dt)
+  if(o.s<lastStation)unordered=true
+  lastStation=o.s
  }
- list.sort((a,b)=>a.s-b.s)
+ if(unordered)list.sort((a,b)=>a.s-b.s)
  const leads=[null,null,null]
  for(const sign of [1,-1]){
  for(let i=sign===1?list.length-1:0;i>=0&&i<list.length;i-=sign){

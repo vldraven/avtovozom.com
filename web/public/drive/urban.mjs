@@ -1,10 +1,10 @@
 import {landmarks} from './landmarks.mjs?v=31'
 import {optics,utilityLights} from './optics.mjs?v=30'
-import {streetKit} from './street.mjs?v=32'
+import {streetKit} from './street.mjs?v=37'
 import {streets,urbanAt} from './verge.mjs?v=30'
 import {paints} from './paints.mjs?v=30'
 import * as T from 'three'
-import {currentRoad,at,clamp,L} from './drive.mjs?v=30'
+import {currentRoad,selectRoad,at,clamp,L} from './drive.mjs?v=30'
 import {dimensions,roadFrame,bodies,sockets,mountedPoint} from './traffic.mjs?v=30'
 
 function bitmap(w,h,paint){
@@ -14,6 +14,8 @@ function bitmap(w,h,paint){
  return t
 }
 function facade(){
+ const rooms=bitmap(512,1024,()=>{})
+ const lights=rooms.image.getContext('2d')
  const map=bitmap(512,1024,c=>{
   let seed=123
   const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223|0)>>>0)/4294967296
@@ -23,19 +25,33 @@ function facade(){
   for(let y=0;y<1024;y+=64)for(let x=0;x<512;x+=32){
    c.fillStyle='rgba(4,22,40,'+rnd()*.32+')';c.fillRect(x,y,32,64)
    if(rnd()<.18){c.fillStyle='rgba(242,230,207,.37)';c.fillRect(x,y,32,8+rnd()*32)}
-   if(rnd()<.045){c.fillStyle='#e2c390';c.fillRect(x+1,y+3,30,43)}
+   const lit=rnd()<.12
+   if(lit){
+    const bounce=lights.createLinearGradient(x,y,x,y+46)
+    bounce.addColorStop(0,'#d7d9dc');bounce.addColorStop(.41,'#8a8081');bounce.addColorStop(1,'#41332c')
+    lights.fillStyle=bounce;lights.fillRect(x+3,y+4,29,43)
+    lights.fillStyle='#fdf5e2';lights.fillRect(x+6,y+9,21,2)
+    lights.fillStyle='#211d1b';lights.fillRect(x+5,y+33,25,14);lights.fillRect(x+9,y+23,8,10)
+    c.fillStyle='#ecd9b141';c.fillRect(x+3,y+4,29,43)
+   }
+   c.fillStyle='#172a4252';c.fillRect(x+3,y,29,7)
+   c.fillStyle='#cee5f871';c.fillRect(x+3,y+46,29,1)
    c.fillStyle='#142a39';c.fillRect(x,y,2,64);c.fillRect(x,y+49,32,15)
    c.fillStyle='#c4d4d4';c.fillRect(x+2,y,1,64);c.fillRect(x,y+47,32,2)
    if(y%256===0){c.fillStyle='#566679';c.fillRect(x,y,32,5)}
   }
  })
- map.wrapS=map.wrapT=T.RepeatWrapping
- const mat=new T.MeshStandardMaterial({map,roughness:.36,metalness:.39,envMapIntensity:.76})
+ for(const tex of [map,rooms])tex.wrapS=tex.wrapT=T.RepeatWrapping
+ const mat=new T.MeshStandardMaterial({map,emissiveMap:rooms,emissive:0xffdfb3,roughness:.29,metalness:.43,envMapIntensity:.81})
  mat.onBeforeCompile=s=>{
   s.vertexShader=s.vertexShader.replace('#include <uv_vertex>',`
    #include <uv_vertex>
    float sx=length(instanceMatrix[0].xyz),sy=length(instanceMatrix[1].xyz),sz=length(instanceMatrix[2].xyz);
-   vMapUv=uv*vec2((abs(normal.x)>.5?sz:sx)/25.,sy/55.);
+   float paneColumns=max(1.,round((abs(normal.x)>.5?sz:sx)/1.63));
+   float buildingIndex=floor(instanceMatrix[3].z*.13+instanceMatrix[3].x);
+   vMapUv=(vec2(uv.x,uv.y-1.)*vec2(paneColumns,max(1.,round(sy/3.46)))+
+     mod(vec2(buildingIndex,buildingIndex*7.),16.))/16.;
+   vEmissiveMapUv=vMapUv;
   `)
  }
  return mat
@@ -83,26 +99,43 @@ function finish(colour,axle,id){
  m.tailSignal=optics(m,id,true)
  return m
 }
-async function readPool(progress){
- const r=await fetch('./assets/boulevard.bin?v=5')
- if(!r.ok)throw Error('traffic '+r.status)
- const total=Number(r.headers.get('content-length'))||12662905
- let loaded=0
- const meter=new TransformStream({transform(chunk,writer){
-  loaded+=chunk.byteLength;progress(Math.min(95,Math.floor(95*loaded/total)))
-  writer.enqueue(chunk)
- }})
- const b=await new Response(r.body.pipeThrough(meter).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),v=new DataView(b)
+const pools={start:['boulevard-start.bin?v=1',600027],mobile:['boulevard-mobile.bin?v=1',3937366],full:['boulevard.bin?v=5',12662905]}
+async function downloadPool(tier,progress){
+ const [name,estimate]=pools[tier],controller=new AbortController()
+ let timer,loaded=0
+ // A stalled response must not leave Start disabled. A slow connection
+ // which is still delivering bytes can take longer than this.
+ function watch(){
+  clearTimeout(timer)
+  timer=setTimeout(()=>controller.abort(),12000)
+ }
+ watch()
+ try{
+  const r=await fetch('./assets/'+name,{cache:'force-cache',signal:controller.signal,priority:tier==='start'?'high':'low'})
+  if(!r.ok)throw Error('traffic '+r.status)
+  const total=Number(r.headers.get('content-length'))||estimate
+  const meter=new TransformStream({transform(chunk,writer){
+   watch();loaded+=chunk.byteLength
+   progress(Math.min(95,Math.floor(95*loaded/total)))
+   writer.enqueue(chunk)
+  }})
+  return await new Response(r.body.pipeThrough(meter).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+ }finally{clearTimeout(timer)}
+}
+async function readPool(tier,progress=()=>{}){
+ const b=await downloadPool(tier,progress),v=new DataView(b)
  progress(96)
  const palette=[0xffffff,0x151a20,0x191b20,0x59616c,0xbfc7cc,0xde241c,0xd4f2ff,0x122134].map(value=>new T.Color(value).toArray().map(channel=>Math.round(channel*255)))
  let j=0
  const rows=[]
  for(const [id,front,rear,radius] of [[0,-1.552,1.264,.328],[6,-1.36,1.388,.357],[1,-1.452,1.337,.371],[4,-1.36,1.37,.34],[5,-1.49,1.418,.367],[7,-1.466,1.28,.371]]){
+  if(j&&tier!=='start')await new Promise(resolve=>setTimeout(resolve,0))
   const n=v.getUint32(j,true),nidx=v.getUint32(j+4,true)*3,nfar=v.getUint32(j+8,true)*3;j+=12
   const geometry=new T.BufferGeometry(),pos=new Float32Array(n*3),norm=new Int8Array(n*3),col=new Uint8Array(n*3),tags=new Uint8Array(n)
   for(let i=0;i<n;i++,j+=10){
    tags[i]=v.getUint8(j+9)
-   col.set(palette[tags[i]%8],3*i)
+   const rgb=palette[tags[i]%8]
+   col[3*i]=rgb[0];col[3*i+1]=rgb[1];col[3*i+2]=rgb[2]
    for(let k=0;k<3;k++){pos[i*3+k]=v.getInt16(j+2*k,true)*.0001;norm[i*3+k]=v.getInt8(j+6+k)}
   }
   geometry.setAttribute('position',new T.BufferAttribute(pos,3))
@@ -110,10 +143,14 @@ async function readPool(progress){
   geometry.setAttribute('color',new T.BufferAttribute(col,3,true))
   geometry.setAttribute('part',new T.BufferAttribute(tags,1))
   geometry.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nidx*4)),1));j+=nidx*4
-  const far=new T.BufferGeometry()
-  for(const [attr,buffer] of Object.entries(geometry.attributes))far.setAttribute(attr,buffer)
-  far.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nfar*4)),1));j+=nfar*4
-  geometry.far=far
+  geometry.computeBoundingSphere()
+  if(nfar){
+   const far=new T.BufferGeometry()
+   for(const [attr,buffer] of Object.entries(geometry.attributes))far.setAttribute(attr,buffer)
+   far.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nfar*4)),1));j+=nfar*4
+   far.boundingSphere=geometry.boundingSphere
+   geometry.far=far
+  }
   const body=new T.Mesh(geometry)
   body.userData.axle=[front,rear,radius];body.castShadow=body.receiveShadow=true;rows[id]=body
  }
@@ -147,7 +184,8 @@ function avenueFacade(i,redraw){
   s.vertexShader=s.vertexShader.replace('#include <uv_vertex>',`
    #include <uv_vertex>
    float span=abs(normal.x)>.5?length(instanceMatrix[2].xyz):length(instanceMatrix[0].xyz);
-   vMapUv=vec2(uv.x*round(span/19.),(uv.y-1.)*length(instanceMatrix[1].xyz)/24.);
+   float shift=mod(floor(instanceMatrix[3].z*.17+instanceMatrix[3].x),8.);
+   vMapUv=vec2(uv.x*max(1.,round(span/19.))+shift*.125,(uv.y-1.)*length(instanceMatrix[1].xyz)/24.);
    vEmissiveMapUv=vMapUv;
   `)
  }
@@ -155,6 +193,7 @@ function avenueFacade(i,redraw){
   let seed=8243+i
   const r=()=>((seed=Math.imul(seed,16807)>>>0)/4294967296)
   const c=tex.image.getContext('2d'),e=glow.image.getContext('2d')
+  e.clearRect(0,0,1024,1024)
   c.fillStyle=i?'#a59989':'#956c50';c.fillRect(0,0,1024,1024)
   if(photo)for(let x=0;x<1024;x+=256)for(let y=0;y<1024;y+=256)c.drawImage(photo,x,y,256,256)
   for(let y=0;y<1024;y+=128){
@@ -163,6 +202,7 @@ function avenueFacade(i,redraw){
    for(let x=0;x<1024;x+=128){
     const w=i?88:78,X=x+(128-w)*.5,Y=y+15
     c.fillStyle='#2d2827';c.fillRect(X-4,Y-3,w+8,97)
+    c.fillStyle='#0d0e128c';c.fillRect(X-6,Y-4,w+12,12)
     const g=c.createLinearGradient(0,Y,0,Y+91)
     g.addColorStop(0,r()<.25?'#486277':'#96a9ab');g.addColorStop(.58,r()<.5?'#3d515f':'#2b3d4b');g.addColorStop(1,'#162430')
     c.fillStyle=g;c.fillRect(X,Y,w,91)
@@ -171,13 +211,22 @@ function avenueFacade(i,redraw){
      c.fillRect(X,Y,w,h)
      for(let a=0;a<h;a+=4)c.fillRect(X,Y+a,w,1)
     }
-    if(r()<.33){
-     e.fillStyle=r()<.6?'#fff1cd':'#c1d9ff'
-     e.fillRect(X,Y,w,90)
-     e.fillStyle='#765847';e.fillRect(X,Y+64+r()*12,w,22)
-     e.fillStyle='#40362b';e.fillRect(X+r()*w*.5,Y+42,7+r()*22,48)
+    if(r()<.39){
+     const room=e.createLinearGradient(X,Y,X,Y+89)
+     room.addColorStop(0,'#605045')
+     room.addColorStop(.26,r()<.68?'#fff4da':'#b7d7ff')
+     room.addColorStop(1,'#886f60')
+     e.fillStyle=room;e.fillRect(X,Y,w,90)
+     e.fillStyle='#473937';e.fillRect(X,Y+65,w,25)
+     e.fillStyle='#211e1e';e.fillRect(X+r()*w*.58,Y+42,12+r()*20,48)
+     e.fillStyle='#fffae1';e.fillRect(X+11,Y+17,w-22,2)
     }
     for(const ctx of [c,e]){
+     ctx.fillStyle='#0c142569';ctx.fillRect(X,Y,w,9);ctx.fillRect(X,Y,6,90)
+     if(i){
+      ctx.fillStyle='#dcd1b851';ctx.fillRect(X+6,Y+9,11,78);ctx.fillRect(X+w-14,Y+9,10,78)
+      ctx.fillStyle='#63595347';ctx.fillRect(X+10,Y+9,2,78);ctx.fillRect(X+w-9,Y+9,2,78)
+     }
      ctx.fillStyle='#17212b';ctx.fillRect(X+w/2-2,Y,4,91);ctx.fillRect(X,Y+23,w,3)
     }
     c.fillStyle='#fffcdd9f';c.fillRect(X,Y,2,89)
@@ -188,21 +237,22 @@ function avenueFacade(i,redraw){
   tex.needsUpdate=glow.needsUpdate=true
  }
  paint()
- new T.ImageLoader().load('./assets/'+(i?'brick_wall_09':'red_bricks_02')+'.jpg',photo=>{paint(photo);redraw()})
+ mat.refine=()=>new T.ImageLoader().load('./assets/'+(i?'brick_wall_09':'red_bricks_02')+'.jpg',photo=>{paint(photo);redraw()})
  return mat
 }
-export function district(scene,redraw,asphalt){
+export function district(scene,redraw,asphalt,compact=()=>false){
  const city=new T.Group();scene.add(city);city.visible=false
  const box=new T.BoxGeometry(),plane=new T.PlaneGeometry(),glass=facade()
  const steel=new T.MeshStandardMaterial({color:0x536171,metalness:.51,roughness:.54})
  const stone=new T.MeshLambertMaterial({color:0xffffff})
  const lit=new T.MeshBasicMaterial({color:0xfff1d5})
  const white=new T.MeshLambertMaterial({color:0xe0dfd2})
- const tiles=new T.MeshLambertMaterial({color:0x90949a,side:T.DoubleSide})
+ const tiles=new T.MeshLambertMaterial({color:0x90949a,side:T.DoubleSide,vertexColors:true})
  const sections=new Map(),tmp=new T.Object3D()
  const palettes=[0xb6d3e6,0xc2cdd1,0x8699ae,0xa8acb2,0xd0cec0,0x99b4b9]
  const frames=[0xe5e3db,0x626972,0x8799a3,0xbda584,0x54636b]
  const street=streetKit(bitmap,box,stone,steel,lit)
+ const branch=new T.CylinderGeometry(.54,1,1,4,1,true),twig=new T.PlaneGeometry(1,1)
  const leftWhite=white.clone()
  const bricks=[],dividers=new T.MeshBasicMaterial({color:0xffce70})
  const poolLight=new T.MeshBasicMaterial({map:bitmap(128,128,c=>{
@@ -215,9 +265,16 @@ export function district(scene,redraw,asphalt){
   }
   c.fillStyle='#14212b';c.font='bold 125px sans-serif';c.textAlign='center';c.fillText('60',128,171)
  }),alphaTest:.65,side:T.DoubleSide})
+ let refined=false
  function cladding(){
   if(bricks.length)return
   bricks.push(avenueFacade(0,redraw),avenueFacade(1,redraw))
+ }
+ function refine(){
+  if(refined)return
+  refined=true
+  cladding()
+  for(const mat of bricks)mat.refine()
   const paving=new T.TextureLoader().load('./assets/concrete_pavement.jpg',()=>redraw())
   paving.wrapS=paving.wrapT=T.RepeatWrapping;paving.anisotropy=4;paving.colorSpace=T.SRGBColorSpace
   tiles.map=paving;tiles.color.setHex(0xafb8bd);tiles.needsUpdate=true
@@ -244,18 +301,23 @@ export function district(scene,redraw,asphalt){
    tmp.position.copy(p);tmp.rotation.set((road?Math.atan(p.grade):0)+pitch,-p.a+yaw,(road?p.bank:0)+roll,'YXZ')
    tmp.scale.set(w,h,d);tmp.updateMatrix()
    if(!parts.has(mat))parts.set(mat,{geom,items:[]})
-   parts.get(mat).items.push([tmp.matrix.clone(),new T.Color(tint)])
+   parts.get(mat).items.push([tmp.matrix.clone(),new T.Color(tint),s])
   }
   for(const side of [-1,1]){
-   const pos=[],faces=[],uv=[]
+   const pos=[],faces=[],uv=[],paverTone=[]
    for(let i=0;i<=100;i++){
     const s=start+2*i
     const y=s>898&&s<1302?-.1:side>0&&s>=3358&&s<=3510?0:.119
     const reach=s>898&&s<1302?9.28:38
-    for(const [l,h] of [[6.26,-.013],[6.31,y],[reach,y]]){
+    // Ground the arcade in a soft shadow. The curb and the two walking
+    // paths keep the same profile and surface heights as the contact solver.
+    const border=Math.min(reach-.2,8.4)
+    for(const [l,h,tone] of [[6.26,-.013,.46],[6.31,y,.92],[border,y,1],[Math.min(reach-.1,11.9),y,.56],[reach,y,.35]]){
      const p=at(s,l*side,h);pos.push(p.x,p.y,p.z);uv.push(l/4,s/4)
+     const shade=tone*(.94+.06*Math.sin(s*.78+side))
+     paverTone.push(shade*.98,shade,shade*1.025)
     }
-    if(i)for(let k=i*3;k<i*3+2;k++)faces.push(k-3,k-2,k,k-2,k+1,k)
+    if(i)for(let k=i*5;k<i*5+4;k++)faces.push(k-5,k-4,k,k-4,k+1,k)
     if(i===100)continue
     const bridge=s>892&&s<1306,turnoff=side>0&&s>=3358&&s<=3510
     if(i%5===0)piece(side<0?leftWhite:white,s,side*1.81,.018,.13,.01,4,0xffffff,true)
@@ -374,16 +436,43 @@ export function district(scene,redraw,asphalt){
       building={s,l,p:at(s,l)}
       piece(brick?bricks[quarter%2]:glass,s,l,h*.5-3,19,h+6,depth,brick?0xffffff:palettes[Math.floor(rand()*palettes.length)])
       if(brick){
+       // Deep jambs on the side wall catch light on the approach. Match
+       // the 3 m course spacing in the masonry, starting below the parapet.
+       const front=s-depth*.5
+       for(const x of [-7.12,-2.37,2.37,7.12]){
+        piece(stone,front-.11,l+x,h*.5-.1,.27,h+.72,.29,tint)
+        piece(stone,front-.29,l+x,h-.51,.44,.35,.19,tint)
+       }
+       for(let drop=3;drop<h-4;drop+=6){
+        piece(stone,front-.16,l,h-drop,19.52,.19,.41,tint)
+        piece(stone,s,l-side*9.67,h-drop,.42,.19,depth+.36,tint)
+        piece(steel,s,l-side*9.69,h-drop-.14,.34,.075,depth+.26,0x4c5257)
+       }
        for(let floor=6;floor<h-4;floor+=6){
         for(let dz of [-.31,.31]){
          const z=s+dz*depth,x=l-side*9.8
          piece(stone,z,x,h-floor,1.55,.17,3.72,tint)
          piece(steel,z,x-side*.75,h-floor+.91,.091,.08,3.72)
+         for(const end of [-1,1])piece(steel,z+end*1.81,x,h-floor+.91,1.55,.08,.085)
+         if((s+floor+(dz>0?6:0))%18===0){
+          piece(stone,z,x-side*.46,h-floor+.34,.39,.39,1.71,0x99563e)
+          piece(stone,z,x-side*.46,h-floor+.59,.42,.18,1.77,0x44582d)
+         }
          for(let b=-1.7;b<=1.71;b+=.43)piece(steel,z+b,x-side*.75,h-floor+.48,.059,.87,.059)
         }
        }
       }
       piece(stone,s,l,h,19.6,.92,depth+.4,tint)
+      piece(steel,s,l,h+.51,19.82,.15,depth+.64,0x99a5a9)
+      if(!brick){
+       // Return the curtain wall round the corner, with projecting metal
+       // reveals. Vary the spacing by district, not by frame.
+       const spacing=quarter===1?3.16:4.74
+       for(let u=-9.48;u<9.49;u+=spacing){
+        piece(stone,s-depth*.5-.17,l+u,h*.5-1,.21,h+2,.45,tint)
+       }
+       for(let y=h-7;y>4;y-=7)piece(steel,s-depth*.5-.22,l,y,19.36,.18,.56,0xaec2ca)
+      }
       piece(steel,s,l,h+1,10,2,8)
       // Roof service enclosures, cooling fins and setback spandrels.
       for(const k of [-1,1]){
@@ -449,6 +538,7 @@ export function district(scene,redraw,asphalt){
    if(!paved)continue
    const geo=new T.BufferGeometry()
    geo.setAttribute('uv',new T.Float32BufferAttribute(uv,2))
+   geo.setAttribute('color',new T.Float32BufferAttribute(paverTone,3))
    geo.setAttribute('position',new T.Float32BufferAttribute(pos,3));geo.setIndex(faces);geo.computeVertexNormals()
    const walk=new T.Mesh(geo,tiles);walk.receiveShadow=true;group.add(walk)
   }
@@ -492,7 +582,7 @@ export function district(scene,redraw,asphalt){
        tmp.position.copy(a).lerp(b,.5)
        tmp.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),vector.clone().normalize())
        tmp.scale.set(.15,vector.length(),.15);tmp.updateMatrix()
-       parts.get(steel).items.push([tmp.matrix.clone(),new T.Color(0xc0ced6)])
+       parts.get(steel).items.push([tmp.matrix.clone(),new T.Color(0xc0ced6),s+q])
       }
      }
      piece(stone,s,x,20,9,1,12,orange)
@@ -502,11 +592,52 @@ export function district(scene,redraw,asphalt){
    }
   }
   for(const [mat,{geom,items}] of parts){
+   // Group small fittings by street frontage. A single balcony used to
+   // submit every railing in the entire 200 m block to every shadow pass.
+   if(geom===box&&(mat===steel||mat===stone)&&items.length>200){
+    const fittings=new Map(),structure=[]
+    for(const item of items){
+     const e=item[0].elements
+     const x=e[0]**2+e[1]**2+e[2]**2,y=e[4]**2+e[5]**2+e[6]**2,z=e[8]**2+e[9]**2+e[10]**2
+     if(Math.max(x,y,z)>=36||x*y+x*z+y*z>=.48){structure.push(item);continue}
+     const mid=Math.floor(item[2]/50)*50+25
+     if(!fittings.has(mid))fittings.set(mid,[])
+     fittings.get(mid).push(item)
+    }
+    for(const [mid,list] of fittings){
+     const detail=new T.InstancedMesh(geom,mat,list.length)
+     list.forEach(([matrix,tint],i)=>{detail.setMatrixAt(i,matrix);detail.setColorAt(i,tint)})
+     detail.userData.frontage=mid;detail.receiveShadow=true
+     group.add(detail)
+    }
+    if(!structure.length)continue
+    items.length=0
+    for(const item of structure)items.push(item)
+   }
    const mesh=new T.InstancedMesh(geom,mat,items.length)
+   if(mat===street.leaf||mat===street.bark){
+    mesh.userData.full=geom
+    mesh.userData.far=mat===street.leaf?twig:branch
+   }
+   // Draw thin railings and fittings only up close. Keep each material in
+   // one instanced draw, with a prefix containing the larger pieces.
+   if(geom===box&&(mat===steel||mat===stone)){
+    let count=0
+    for(let i=0;i<items.length;i++){
+     const e=items[i][0].elements
+     const x=e[0]**2+e[1]**2+e[2]**2,y=e[4]**2+e[5]**2+e[6]**2,z=e[8]**2+e[9]**2+e[10]**2
+     if(Math.max(x,y,z)<4&&x*y+x*z+y*z<.16)continue
+     const item=items[i];items[i]=items[count];items[count++]=item
+    }
+    mesh.userData.large=count
+   }
    items.forEach(([matrix,tint],i)=>{mesh.setMatrixAt(i,matrix);mesh.setColorAt(i,tint)})
+   if(mesh.userData.large!==undefined)mesh.computeBoundingSphere()
    mesh.castShadow=mat===steel||mat===stone||mat===glass||mat===street.leaf||mat===street.bark||bricks.includes(mat)
    mesh.receiveShadow=mat!==lit
-   mesh.layers.enable(1);group.add(mesh)
+   mesh.userData.closeOnly=street.detail.has(mat)
+   if(!mesh.userData.closeOnly)mesh.layers.enable(1)
+   group.add(mesh)
   }
  }
 
@@ -528,16 +659,45 @@ export function district(scene,redraw,asphalt){
  const plates=[[.739,2.266,.485,-2.354],[.788,2.31,.539,-2.396],[.54,4.681],[.758,2.358],[.504,2.467,.465,-2.291],[.516,2.478,.491,-2.518],[.91,2.217,.514,-2.312],[.575,2.211,.63,-2.393]]
  const finishes=new Map(),nearRange=matchMedia('(pointer:coarse)').matches?24:43
  const fleet=dimensions.map(()=>[]),used=new Uint8Array(dimensions.length)
- let job,models,layout,listener,percent=0
+ let job,models,layout,listener,percent=0,detailJob,starter
+ function upgrade(){
+  if(!starter||detailJob)return
+  detailJob=readPool(compact()?'mobile':'full').then(rows=>{
+   // Swap meshes between frames, preserving traffic, motion and damage.
+   const old=models
+   models=rows;starter=false
+   rows.forEach((body,type)=>{
+    for(const car of fleet[type])car.userData.rig.body.geometry=body.geometry
+    if(body.material.map){
+     for(const [key,mat] of finishes)if(Math.floor(key/100)===type)mat.map=body.material.map
+    }
+    old[type].geometry.dispose()
+    old[type].material.map?.dispose()
+    old[type].material.dispose()
+   })
+   redraw()
+  }).catch(()=>{detailJob=null}) // Keep all eight cars if the network drops.
+ }
+ function preload(){
+  if(!job)job=readPool('start',report).then(rows=>{
+   models=rows;starter=true;percent=100
+  }).catch(err=>{job=null;percent=0;throw err})
+  return job
+ }
+ function report(value){
+  if(value===percent)return
+  percent=value;listener?.(value)
+ }
  function prepare(progress){
   if(progress){listener=progress;listener(percent)}
-  if(!job)job=readPool(value=>{
-   if(value===percent)return
-   percent=value;listener?.(value)
-  }).then(rows=>{models=rows;percent=100;redraw()})
-    .catch(err=>{job=null;percent=0;throw err})
-    .finally(()=>{listener=null})
-  return job
+  return preload().catch(err=>{
+   if(err.name==='AbortError')throw err
+   // Older hosts can have the normal pack but no entry pack yet.
+   if(!job)job=readPool(compact()?'mobile':'full',report).then(rows=>{
+    models=rows;percent=100
+   }).catch(err=>{job=null;percent=0;throw err})
+   return job
+  }).then(()=>{upgrade();refine();redraw()}).finally(()=>{listener=null})
  }
  function vehicle(o,distance=0){
   const type=o.type,index=used[type]++,parked=o.parked
@@ -631,7 +791,40 @@ export function district(scene,redraw,asphalt){
   rig.beams.visible=!!o.against||night.value>.3
  }
  const bus={type:2,s:3551,l:7.78,parked:true,skew:0}
- return {prepare,get ready(){return !!models},update(g){
+ // Warm only a representative block. Compile the main view, the wet road
+ // and the showroom cube separately, without drawing to the visible canvas.
+ let warmJob,warmed=false
+ async function compile(renderer,camera,probe){
+  const previous=currentRoad
+  if(!layout){
+   try{selectRoad('town');build(0);layout='town'}
+   finally{selectRoad(previous)}
+  }
+  const block=sections.get(0)
+  if(!block)return
+  for(const pass of ['view','road','cube']){
+   const target=renderer.getRenderTarget(),shadows=renderer.shadowMap.enabled
+   let done
+   try{
+    if(pass!=='view')renderer.setRenderTarget(probe)
+    if(pass==='cube')renderer.shadowMap.enabled=false
+    done=renderer.compileAsync(block,camera,scene)
+   }finally{
+    renderer.shadowMap.enabled=shadows
+    renderer.setRenderTarget(target)
+   }
+   await done
+  }
+ }
+ function warm(renderer,camera,probe){
+  if(!warmJob){
+   const timeout=new Promise(resolve=>setTimeout(resolve,1800))
+   warmJob=Promise.race([compile(renderer,camera,probe),timeout])
+    .catch(()=>{}).finally(()=>{warmed=true;redraw()})
+  }
+  return warmJob
+ }
+ return {prepare,preload,warm,get warmed(){return warmed},get ready(){return !!models},update(g,showTraffic=false){
   city.visible=!!g.city
   if(!city.visible)return
   if(layout!==currentRoad){
@@ -645,21 +838,33 @@ export function district(scene,redraw,asphalt){
    sections.clear();layout=currentRoad
   }
   for(let k=Math.max(-200,Math.floor((g.s-105)/200)*200);k<g.s+465&&k<L+200;k+=200)if(!sections.has(k))build(k)
+  const dark=g.light==='night',warm=g.light==='sunset'
+  const mobile=compact()
   for(const [k,group] of sections){
    group.visible=k<g.s+465&&k>g.s-305
+   const far=mobile&&(k-g.s>85||k-g.s< -285)
+   const near=k-g.s<135
    if(group.visible)for(const obj of group.children){
+    if(obj.userData.frontage!==undefined){
+     obj.visible=urbanAt(g,k)&&(!mobile||Math.abs(obj.userData.frontage-g.s)<112)
+     obj.castShadow=!mobile&&Math.abs(obj.userData.frontage-g.s)<55
+     continue
+    }
+    if((obj.userData.closeOnly&&!near)||(obj.material===poolLight&&!dark&&!warm)){obj.visible=false;continue}
+    if(obj.userData.large!==undefined)obj.count=far?obj.userData.large:obj.instanceMatrix.count
+    if(obj.userData.far)obj.geometry=far?obj.userData.far:obj.userData.full
     obj.visible=obj.material===dividers?g.oncoming:obj.material===leftWhite?!g.oncoming:urbanAt(g,k)||obj.material===white
    }
   }
-  const dark=g.light==='night',warm=g.light==='sunset'
   for(const brick of bricks)brick.emissiveIntensity=dark?1.23:warm?.54:.13
   street.colour(dark,warm,g.autumn)
-  glass.emissive.setHex(0xffdbad);glass.emissiveMap=glass.map;glass.emissiveIntensity=dark?.33:warm?.21:.11
+  glass.emissiveIntensity=dark?1.53:warm?.75:.11
   poolLight.opacity=dark?.82:warm?.28:0
   if(!models)return
   night.value=g.light==='night'?1:g.light==='sunset'?.43:0
   used.fill(0)
-  if(g.t>0)for(const o of g.traffic)if(o.s>=0&&o.s>g.s-44&&o.s<g.s+235&&o.s<=3495)vehicle(o,Math.abs(g.s-o.s))
+  // Warm the traffic shaders during the countdown, before acceleration begins.
+  if(g.t>0||showTraffic)for(const o of g.traffic)if(o.s>=0&&o.s>g.s-44&&o.s<g.s+235&&o.s<=3495)vehicle(o,Math.abs(g.s-o.s))
   if(g.s>3280)vehicle(bus)
   fleet.forEach((line,i)=>{for(let j=used[i];j<line.length;j++)line[j].visible=false})
  }}

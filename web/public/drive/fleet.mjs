@@ -1,3 +1,4 @@
+import {roadLod} from './road-lod.mjs?v=1'
 // Load only the selected car. A single request owns the progress indicator.
 function sedan(file,length,ev){
  return async (signal,update)=>{
@@ -48,6 +49,7 @@ function retire(vehicle){
  vehicle.live?.dispose()
  vehicle.ghost.removeFromParent()
  const refs=new Set()
+ vehicle.road?.retire(refs)
  for(const root of [vehicle.car,vehicle.ghost])root.traverse(o=>{
   if(!o.isMesh)return
   refs.add(o.geometry)
@@ -76,6 +78,7 @@ export function fleet(scene,mobile){
    const vehicle=await factories[id](token.signal,update)
    if(selection!==token){retire(vehicle);return}
    if(token.signal.aborted){retire(vehicle);throw Error('Timeout')}
+   if(mobile&&id!=='m4')vehicle.road=roadLod(vehicle.car,id)
    vehicle.ghost.visible=false;scene.add(vehicle.ghost)
    cached.set(id,vehicle)
    if(mobile&&cached.size>2){

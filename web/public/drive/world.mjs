@@ -1,20 +1,18 @@
 import {gravelY,hump} from './suspension.mjs?v=30'
 import {afterRain} from './rain.mjs?v=30'
 import {crossing} from './span.mjs?v=32'
-import {bay,evergreen,sedge,headland} from './bay.mjs?v=33'
+import {bay,evergreen,sedge,headland} from './bay.mjs?v=41'
 import * as T from 'three'
-import {urbanAt,edge,features,shoulder,signOffset} from './verge.mjs?v=30'
+import {urbanAt,streets,edge,features,shoulder,signOffset} from './verge.mjs?v=30'
 import {at,L,clamp,currentRoad} from './drive.mjs?v=30'
 const {sin,cos,abs,max,min}=Math
-let seed=450215
-function rnd(){seed=(1664525*seed+1013904223)>>>0;return seed/4294967296}
 const vec=p=>new T.Vector3(p.x,p.y,p.z)
 function canvas(draw,w=256,h=256){
  const cv=document.createElement('canvas');cv.width=w;cv.height=h;draw(cv.getContext('2d'))
  const tex=new T.CanvasTexture(cv);tex.colorSpace=T.SRGBColorSpace;return tex
 }
 function surface(color,map){return new T.MeshLambertMaterial({color,map:map||null,side:T.DoubleSide})}
-export async function world(scene,fast,redraw){
+export async function world(scene,fast,redraw,compact=false){
  // Play immediately with local grain and daylight. Network images refine the
  // SAME textures as they arrive, and a missing optional JPG can't block play.
  const clouds=canvas(c=>{
@@ -46,7 +44,8 @@ export async function world(scene,fast,redraw){
  // Only sample sky above the landscape of the source panorama. Blend the
  // bottom into the same marine haze as the distant mountain ranges.
  const cloudy=new Uint8Array(64*64*4)
- for(let i=0;i<cloudy.length;i++)cloudy[i]=Math.random()*256
+ let weather=51471
+ for(let i=0;i<cloudy.length;i++)cloudy[i]=(weather=Math.imul(weather,1664525)+1013904223)>>>24
  const cover=new T.DataTexture(cloudy,64,64)
  cover.wrapS=cover.wrapT=T.RepeatWrapping;cover.magFilter=T.LinearFilter;cover.minFilter=T.LinearMipMapLinearFilter;cover.generateMipmaps=true;cover.needsUpdate=true
  const cloudTime={value:0}
@@ -66,13 +65,14 @@ export async function world(scene,fast,redraw){
    float lum=dot(clouds,vec3(.2126,.7152,.0722));
    vec2 plane=d.xz/(h+.121)+vec2(cloudTime*.004,0.);
    float mass=texture2D(cover,plane*.032+.137).r*.56+texture2D(cover,plane*.086).g*.28+texture2D(cover,plane*.205).b*.16;
-   float edge=smoothstep(.15,.5,lum);
+   float edge=smoothstep(.15,.5,lum+.12*(mass-.5));
    float glare=pow(max(0.,dot(d,normalize(vec3(-.26,.17,-1.)))),10.);
    float mist=exp(-h*15.);
    vec3 clear=mix(vec3(lum),clouds,.52)*(.47+.61*mass);
    clear*=mix(vec3(.48,.64,.81),vec3(1.08,1.05,1.),edge);
    clear+=vec3(1.,.87,.71)*glare*(.21+.46*edge)*(1.-mass*.57);
-   vec3 col=mix(clear,vec3(.48,.58,.66),.85*mist);
+   vec3 col=mix(clear,vec3(.48,.58,.66),.79*mist);
+   col+=vec3(.08,.052,.031)*smoothstep(.42,.78,mass)*edge*(1.-mist);
    float sunAngle=max(0.,dot(d,normalize(vec3(-6.,8.,-13.))));
    vec3 sunGlow=vec3(1.,.92,.79)*(.21*pow(sunAngle,9.)+1.8*pow(sunAngle,270.));
    gl_FragColor=vec4(col+sunGlow,1.);
@@ -81,7 +81,7 @@ export async function world(scene,fast,redraw){
     float west=pow(max(0.,disc),7.);
     vec3 amb=mix(vec3(.97,.46,.227),vec3(.052,.107,.246),smoothstep(.0,.41,h));
     vec3 high=mix(vec3(.149,.112,.17),vec3(.76,.395,.278),smoothstep(.25,.78,lum));
-    vec3 pink=mix(amb,high,edge*.84*(1.-mist));
+    vec3 pink=mix(amb,high,edge*.84*(1.-mist))*(.71+.47*mass+.17*lum);
     pink+=vec3(1.75,.66,.18)*west*exp(-h*5.)*(1.-.68*edge)+vec3(5.,2.4,1.5)*smoothstep(.99978,.99991,disc);
     vec3 moon=mix(vec3(.088,.137,.242),vec3(.004,.012,.048),smoothstep(.0,.32,h));
     moon*=.48+.42*mass+.45*lum;
@@ -124,7 +124,7 @@ export async function world(scene,fast,redraw){
  scene.fog=new T.FogExp2(0xb4c6cc,.0021)
  const sun=new T.DirectionalLight(0xffe6ba,2.1)
  sun.castShadow=true
- sun.shadow.mapSize.setScalar(fast?1536:1280)
+ sun.shadow.mapSize.setScalar(fast?1536:compact?896:1280)
  Object.assign(sun.shadow.camera,{left:-5,right:5,bottom:-5,top:5,near:.5,far:38})
  sun.shadow.camera.updateProjectionMatrix()
  sun.shadow.normalBias=.008;sun.shadow.bias=-.00014;sun.shadow.radius=2
@@ -138,6 +138,10 @@ export async function world(scene,fast,redraw){
  const line=surface(0xfff6d8),steel=new T.MeshStandardMaterial({color:0x89929a,roughness:.43,metalness:.57,side:T.DoubleSide})
  const orange=surface(0xffa209),white=surface(0xdddac9)
  const box=new T.BoxGeometry(),boulder=new T.DodecahedronGeometry(1,1)
+ // Gravel chips are a few pixels across. Keep their placement, but don't
+ // send the entire 144-triangle cliff mesh to both the road and shadow pass.
+ const chip=new T.OctahedronGeometry(1)
+ chip.setAttribute('color',new T.Float32BufferAttribute(new Float32Array(chip.attributes.position.count*3).fill(.8),3))
  const stonePos=boulder.attributes.position
  for(let i=0;i<stonePos.count;i++){
   const x=stonePos.getX(i),y=stonePos.getY(i),z=stonePos.getZ(i)
@@ -156,7 +160,7 @@ export async function world(scene,fast,redraw){
   ctx.beginPath();for(let [x,y] of [[36,0],[146,0],[245,128],[146,256],[36,256],[135,128]])ctx.lineTo(x,y);ctx.fill()
  })
  const arrow=surface(0xffffff,signMap)
- const trees=[0,1,2,3].map(i=>[evergreen(i,false),evergreen(i,true)])
+ const trees=[0,1,2,3].map(i=>[evergreen(i,false),evergreen(i,true),compact?evergreen(i,false,true):null])
  const grassBlade=sedge(),thatch=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
  const leaf=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,alphaTest:.46,alphaToCoverage:true,toneMapped:false,visible:false})
  const canopyDepth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:T.DoubleSide,alphaTest:.53})
@@ -237,6 +241,9 @@ export async function world(scene,fast,redraw){
  const grove=s=>T.MathUtils.smoothstep(s,1390,1530)*(1-T.MathUtils.smoothstep(s,1960,2090))+
     T.MathUtils.smoothstep(s,2350,2490)*(1-T.MathUtils.smoothstep(s,2860,2950))
  function build(start,dirt){
+  // Detail is stable across retries, reverse driving and late starts.
+  let seed=450215^Math.imul(start,7919)
+  const rnd=()=>((seed=Math.imul(1664525,seed)+1013904223>>>0)/4294967296)
   const group=new T.Group();const forest=[];scene.add(group)
   const end=start+200, batches=new Map(),tmp=new T.Object3D()
   function add(geo,mat,p,x,y,z,rot=0,pitch=0,roll=0,canopy=false){
@@ -297,12 +304,11 @@ export async function world(scene,fast,redraw){
    }
   }
   }
-  const chunk={start,group,forest,mounds};chunks.push(chunk)
+  const chunk={start,group,forest,mounds,fine:[]};chunks.push(chunk)
+  // Town always supplies its own sidewalks, lane markings and scenery.
+  // The coast is shared with non-traffic modes, so it still needs both.
+  const paved=terrainKey==='town'&&streets(start)
   for(const d of [-1,1]){
-   const terrain=(s,l)=>rise(s,l)-(dirt?0:clamp(min(s-900,1300-s)/4,0,1)*1.1)
-   strip(sand,[6.26,7.1,8,9,10,11,12,14,16,18,19,20,21,22,23,24,25,26].map(a=>[a*d,a===6.26?-.013:0]),terrain,5)
-   strip(bank,[26,27,28,30,32,34,36,39,44,51,58,64,69,74].map(a=>[a*d,0]),terrain,7)
-   strip(line,[[d*5.07,.014],[d*5.21,.014]],flat)
    for(let s=start;s<end;s+=4){
     const a=-at(s).a
     const k=at(s).k
@@ -316,6 +322,11 @@ export async function world(scene,fast,redraw){
      posts.push({obj,s,d,a,ground:at(s,d*9.45,rise(s,d*9.45)),street:at(s,d*6.08)})
     }
    }
+   if(paved)continue
+   const terrain=(s,l)=>rise(s,l)-(dirt?0:clamp(min(s-900,1300-s)/4,0,1)*1.1)
+   strip(sand,[6.26,7.1,8,9,10,11,12,14,16,18,19,20,21,22,23,24,25,26].map(a=>[a*d,a===6.26?-.013:0]),terrain,5)
+   strip(bank,[26,27,28,30,32,34,36,39,44,51,58,64,69,74].map(a=>[a*d,0]),terrain,7)
+   strip(line,[[d*5.07,.014],[d*5.21,.014]],flat)
    for(const item of features(start,dirt)){
     if(item.side!==d)continue
     const {s,l,kind,w,h,t,a,r}=item,y=rise(s,l),p=at(s,l,y)
@@ -373,7 +384,7 @@ export async function world(scene,fast,redraw){
     for(let i=0;i<360;i++){
      const s=start+rnd()*200,l=d*(2.07+4.15*rnd()),r=.014+.084*rnd()**3
      if(s>3460)continue
-     add(boulder,bank,at(s,l,gravelY(s,l)),r,r*.47,r*.9,rnd()*6)
+     add(compact?chip:boulder,bank,at(s,l,gravelY(s,l)),r,r*.47,r*.9,rnd()*6)
     }
    }
    for(let i=0;i<(d>0||dirt?88:31);i++){
@@ -392,15 +403,17 @@ export async function world(scene,fast,redraw){
     }
    }
   }
+  if(paved)return
   for(let s=start;s<end;s+=10){
    const p=at(s,0,.018)
    add(box,line,p,.155,.008,4,-p.a,Math.atan(p.grade),p.bank)
   }
   for(const {geo,mat,items,canopy} of batches.values()){
    const mesh=new T.InstancedMesh(geo,mat,items.length)
-   if(mat===bank)mesh.castShadow=true
+   if(mat===bank&&geo!==chip)mesh.castShadow=true
+   if(mat===thatch||mat===shadow||geo===chip)chunk.fine.push(mesh)
    if(mat===line)asphaltOnly.push(mesh)
-   if(mat===leaf||mat===arrow||mat===steel||mat===bank)mesh.layers.enable(1)
+   if(mat===leaf||mat===arrow||mat===steel||mat===bank&&geo!==chip)mesh.layers.enable(1)
    if(mat===leaf){
     if(canopy)mesh.customDepthMaterial=canopyDepth
     forest.push({mesh,canopy,lods:trees.find(t=>t[0]===geo)})
@@ -443,7 +456,7 @@ export async function world(scene,fast,redraw){
     })
    }
    chunks.length=posts.length=asphaltOnly.length=gravelOnly.length=0
-   built.clear();terrainKey=currentRoad;seed=450215
+   built.clear();terrainKey=currentRoad
    banners.visible=currentRoad==='coast'&&!g?.city
    span.position.copy(vec(at(1100))).sub(anchor)
    if(dirt&&!gritReady){gritReady=true;refine('gravelly_sand.jpg',grit,1024)}
@@ -465,7 +478,7 @@ export async function world(scene,fast,redraw){
   if(car&&g){
    // Reduce the hot spot when following another vehicle at short range.
    let clear=1
-   if(g.city)for(const o of g.traffic){
+   if(g.city&&(night||warm))for(const o of g.traffic){
     const d=o.s-s
     if(d>1.2&&d<19&&Math.abs(o.l-g.l)<1.56+d*.24)clear=Math.min(clear,clamp((d-3.6)/14,.081,1))
    }
@@ -473,8 +486,8 @@ export async function world(scene,fast,redraw){
   }
   if(car&&beamLight.intensity){
    const heading=at(s).a+(g.yaw||0)+(g.twist||0)
-   beamLight.position.copy(car.position).add(new T.Vector3(1.92*Math.sin(heading),.76,-1.92*Math.cos(heading)))
-   beamLight.target.position.copy(car.position).add(new T.Vector3(16*Math.sin(heading),-.61+at(s).grade*16,-16*Math.cos(heading)))
+   beamLight.position.set(1.92*sin(heading),.76,-1.92*cos(heading)).add(car.position)
+   beamLight.target.position.set(16*sin(heading),-.61+at(s).grade*16,-16*cos(heading)).add(car.position)
   }
   span.visible=!dirt&&s>110&&s<1920
   if(span.visible&&!island){island=headland(rock,leaf,fast);scene.add(island)}
@@ -514,12 +527,16 @@ export async function world(scene,fast,redraw){
   for(const chunk of chunks){
    const ahead=chunk.start-s
    chunk.group.visible=ahead<690&&ahead> -380
-   if(chunk.group.visible)for(const {mesh,canopy,lods} of chunk.forest){
-    mesh.geometry=lods[Number(ahead<65&&ahead> -211)]
+   if(!chunk.group.visible||urbanAt(g,chunk.start))continue
+   for(const mesh of chunk.fine)mesh.visible=ahead<125&&ahead> -295
+   for(const {mesh,canopy,lods} of chunk.forest){
+    // Shrubs and distant pines don't need individual trunk rings.
+    mesh.geometry=lods[compact&&(ahead>135||ahead< -335)?2:Number(canopy&&ahead<65&&ahead> -229)]
     mesh.castShadow=canopy&&leaf.visible&&ahead<47&&ahead> -218
    }
   }
   for(const post of posts){
+   if(!post.obj.parent.visible)continue
    const {obj,d,a}=post,hit=g?.fallen.get(post.s)
    const paved=urbanAt(g,post.s),origin=paved?post.street:post.ground
    obj.position.copy(origin);obj.rotation.set(0,a,0,'YXZ')

@@ -1,0 +1,178 @@
+/* Garage only. The driving HUD, offer sheet and pause screen keep their own layout. */
+body[data-state=home] {
+ --glass:#021624df;
+ --rim:1px solid #7cdfff70;
+ --ice:linear-gradient(180deg,#e9fbff,#acf0ff);
+ --cyan:linear-gradient(180deg,#a0f9ff,#32e3f8);
+}
+body[data-state=home] #controls button,#garage :is(.modes,#flowModes,#surfaces,.cars,.stepCar,.auto) {
+ background:var(--glass);
+ border:var(--rim);
+}
+body[data-state=home] #controls button{background:#031926ab;padding:0}
+body[data-state=home] #controls button:active,#garage .stepCar:active{background:#28536a}
+#garage .modes button[aria-pressed=true]{background:var(--cyan);color:#011728;box-shadow:inset 0 1px 0 #fff9}
+#garage :is(#flowModes,#surfaces,.garageRow .cars) button[aria-pressed=true]{
+ background:var(--ice);color:#031828;font-weight:800;box-shadow:inset 0 -2px 0 #40c8e755
+}
+#garage #paints button[aria-pressed=true]{outline:2px solid #8af5ff;outline-offset:4px}
+#garage #door span{border:var(--rim);background:#061a29ca;border-radius:20px;font-weight:650}
+#garage #door i{background:#c6f6ff;font-weight:800}
+#garage #go{color:#041b2b;filter:drop-shadow(0 7px 15px #0098c449)}
+#garage #go:before,#garage #go:after{
+ clip-path:polygon(11px 0,100% 0,100% calc(100% - 13px),calc(100% - 13px) 100%,0 100%,0 11px);
+ border-radius:13px
+}
+#garage #go:before{background:#04b5da;transform:translateY(4px)}
+#garage #go:active:before{transform:translateY(1px)}
+#garage #go:after{
+ background:linear-gradient(107deg,transparent 19%,#109ab385 19.2%,transparent 19.5%) center/100% 65% no-repeat,
+  linear-gradient(180deg,#a2f8ff 0%,#62eafe 51%,#2eddf8);
+ box-shadow:inset 0 2px 3px #efffff, inset 0 -1px 4px #91faff
+}
+#garage #go strong{width:48%;max-width:180px}
+#garage #go .boost{width:1.8em}
+#garage #go .boost path:first-child{display:none}
+#garage .launch .auto[aria-pressed=true] i{background:linear-gradient(135deg,#79edff,#0cbdd1)}
+
+#garage .garageRow .cars .neighbour{display:none}
+/* Only the eight real options are snap targets. Show neighbours at the edges. */
+@media (pointer:coarse),(max-width:760px),(max-height:540px),(orientation:portrait){
+ #garage .garageRow{--car-cell:20%;gap:6px;align-items:center}
+ #garage .garageRow:after{display:none}
+ #garage .garageRow .stepCar{display:grid;border-radius:11px;flex-basis:clamp(29px,6.7vw,36px)}
+ #garage .garageRow .cars{
+  position:relative;display:flex;justify-content:flex-start;gap:0;padding:3px 0;
+  scroll-snap-type:x mandatory;scroll-padding:0;overflow-x:auto;overflow-y:hidden;
+  background:var(--glass);border:var(--rim);border-radius:15px
+ }
+ #garage .garageRow .cars:before,#garage .garageRow .cars:after{display:none}
+ #garage .garageRow .cars .neighbour{display:block;scroll-snap-align:none}
+ #garage .garageRow .cars button{
+  min-width:0;flex:0 0 var(--car-cell);padding:0;scroll-snap-align:center;white-space:nowrap;
+  font-size:clamp(11px,2.85vw,14px);font-weight:720;letter-spacing:-.03em;border-radius:11px;
+  color:#effaff;min-height:38px
+ }
+ #garage .garageRow .cars button[data-car=su7] span{display:none}
+}
+@media (orientation:portrait){
+ body[data-state=home]{
+  --gutter:clamp(12px,3.85vw,30px);
+  --top:max(min(2.4vh,26px),calc(env(safe-area-inset-top) + 5px));
+  --bottom:max(min(4vh,44px),calc(env(safe-area-inset-bottom) + 6px));
+  --control:clamp(42px,10.2vw,50px);
+  --gap:clamp(8px,1.55vh,18px);
+  --panel:min(calc(100vw - 2 * var(--gutter)),630px);
+  --margin:calc((100vw - var(--panel))/2);
+ }
+ body[data-state=home] #shade{
+  background:linear-gradient(180deg,#001527c4,rgba(0,19,32,.44) 19%,transparent 39% 57%,#0018276e 63%,#001524ed 69%,#001523fa 81%,#000e1b 100%)
+ }
+ body[data-state=home] header{
+  left:var(--margin);right:var(--margin);top:var(--top);justify-content:space-between
+ }
+ body[data-state=home] .logo{display:flex;font-size:clamp(21px,5.5vw,28px);font-weight:800;letter-spacing:-.058em}
+ body[data-state=home] .logo img{width:1.36em;margin:0 .3em 0 .08em}
+ body[data-state=home] .logo span{display:none}
+ body[data-state=home] #controls{gap:clamp(8px,2.62vw,13px)}
+ body[data-state=home] #controls button{width:var(--control);height:var(--control)}
+ body[data-state=home] #controls svg{width:52%;height:52%}
+ .driveApp body[data-state=home] header{top:max(10px,calc(env(safe-area-inset-top) + 5px));left:max(116px,var(--margin))}
+ .driveApp body[data-state=home] .logo{font-size:clamp(14px,calc((100vw - 234px)/7),24px);margin:auto}
+ #garage .place,body.first #garage .place{
+  top:max(calc(var(--top) + var(--control) + var(--gap)),9.45vh);
+  left:var(--margin);width:var(--panel);max-width:none;text-align:left
+ }
+ #garage .modes{
+  display:grid;grid-template-columns:1.08fr 1fr 1.1fr;gap:2px;width:100%;max-width:none;
+  padding:3px;border-radius:16px;margin-bottom:var(--gap);border-color:#88e4ff94
+ }
+ #garage .modes button{
+  height:clamp(36px,8.45vw,46px);font-size:clamp(12px,3.55vw,18px);font-weight:740;
+  border-radius:13px;letter-spacing:-.022em;gap:clamp(4px,1.8vw,9px);padding:0;white-space:nowrap
+ }
+ #garage .modes button svg{display:block;width:1.23em;height:1.23em;flex:none}
+ #garage .place #headline{
+  margin:0 0 .08em 4px;font-size:clamp(32px,min(9.45vw,5.3vh),58px);line-height:1.06;
+  font-weight:800;letter-spacing:-.045em;transform:scaleX(1.11);transform-origin:0 50%;width:89%
+ }
+ #garage .place #mission{margin-left:4px;max-width:99%;font-size:clamp(12px,3.78vw,19px);font-weight:630;line-height:1.33;letter-spacing:-.023em}
+ #garage .place :is(#flowModes,#surfaces):not([hidden]){
+  width:69%;min-width:min(244px,100%);border-radius:16px;gap:2px;
+  padding:4px;margin:clamp(7px,1.32vh,15px) 0 0
+ }
+ #garage .place :is(#flowModes,#surfaces) button{
+  height:clamp(31px,7.15vw,39px);font-size:clamp(12px,3.15vw,16px);font-weight:720;border-radius:12px;
+  padding-inline:1.1em;flex:1 1 auto;line-height:1
+ }
+ #garage #door span{font-size:clamp(11px,2.72vw,14px);padding:6px 13px}
+ #garage #door i{width:clamp(24px,5.65vw,30px);height:clamp(24px,5.65vw,30px);font-size:20px;line-height:1.25}
+ #garage .foot{
+  left:var(--margin);right:var(--margin);bottom:var(--bottom);gap:clamp(10px,1.55vh,17px);
+  flex-direction:column;align-items:center;text-align:center
+ }
+ #garage .foot .model,#garage .launch{width:100%}
+ #garage .foot .finishRow{padding:0 3px clamp(8px,1.32vh,15px);gap:8px}
+ #garage .finishRow #handling{
+  display:block;font:800 clamp(9.5px,2.64vw,14px)/1.25 Manrope,sans-serif;letter-spacing:.012em;
+  text-align:left;color:#d6ecf7;max-width:57%
+ }
+ #garage .finishRow #finishLabel{
+  display:block;font-size:clamp(11px,3.14vw,16px);max-width:48%;margin:0 0 0 auto;letter-spacing:-.012em
+ }
+ #garage .finishRow #offer{
+  position:absolute;bottom:0;right:0;width:44px;height:44px;padding:0;border:0;
+  font-size:0;color:#cceff9;background:transparent;display:grid;place-content:center
+ }
+ #garage #offer:before{content:"₽";font:800 15px/29px Manrope,sans-serif;border:var(--rim);border-radius:50%;width:29px}
+ #garage #offer:after{inset:0}
+ #garage .garageRow .cars button{height:clamp(36px,8.75vw,45px)}
+ #garage .garageRow .stepCar{height:clamp(42px,9.72vw,49px)}
+ #garage .foot #paints{
+  margin:clamp(5px,1vh,12px) auto 0;justify-content:center;gap:clamp(7px,3vw,18px);
+  padding:8px 0;max-width:100%
+ }
+ #garage .foot #paints button{width:clamp(19px,6.3vw,34px);height:clamp(19px,6.3vw,34px)}
+ #garage #go{width:calc(100% - 4px);min-width:0;height:clamp(49px,6.55vh,72px);margin:0 auto;padding:0 6.5%;font-size:clamp(18px,4.8vw,26px)}
+ #garage #go strong{position:absolute;left:50%;transform:translateX(-50%) scaleY(1.12);width:36%}
+ #garage .launch .desktop,#garage .foot .hint{display:none}
+ #garage .launch .auto{
+  height:clamp(40px,4.5vh,48px);margin:clamp(10px,2.05vh,22px) auto 0;
+  font-size:clamp(14px,3.75vw,18px);font-weight:650;gap:.75em;padding:0 1.25em;background:#031524b0
+ }
+ #garage .launch .auto i{width:2.28em;height:1.24em}
+ #garage .launch .auto i:after{height:.88em;width:.88em;top:.18em;left:.18em}
+ #garage .launch .auto[aria-pressed=true] i:after{transform:translateX(1.04em)}
+ #garage #inspect:not([hidden]){bottom:calc(var(--bottom) + clamp(49px,6.55vh,72px) + 20px)}
+}
+@media(orientation:portrait) and (max-width:374px){
+ #garage .garageRow{--car-cell:33.333333%}
+ #garage .garageRow .cars .neighbour:is(:first-child,:last-child){display:none}
+ #garage .garageRow .cars button{font-size:13px}
+ #garage .place :is(#flowModes,#surfaces) button{padding-inline:8px}
+ .driveApp body[data-state=home] .logo{font-size:14px}
+ .driveApp body[data-state=home] .logo img{display:none}
+}
+@media(orientation:portrait) and (max-height:740px){
+ body[data-state=home]{--gap:8px;--bottom:max(12px,calc(env(safe-area-inset-bottom) + 5px));--control:40px}
+ #garage .modes button{height:33px}
+ #garage .place #headline{font-size:clamp(28px,4.75vh,35px)}
+ #garage .place #mission{font-size:13px}
+ #garage .place :is(#flowModes,#surfaces):not([hidden]){padding:3px;margin-top:7px}
+ #garage .place :is(#flowModes,#surfaces) button{height:28px}
+ #garage .foot{gap:9px}
+ #garage .foot .finishRow{padding-bottom:6px}
+ #garage .garageRow .cars button{min-height:33px;height:33px}
+ #garage .garageRow .stepCar{height:40px}
+ #garage .foot #paints{margin-top:3px}
+ #garage .launch .auto{margin-top:11px;height:36px}
+}
+@media(orientation:landscape) and (max-height:540px){
+ #garage .garageRow .cars button{min-height:32px;font-size:clamp(10px,1.5vw,13px)}
+ #garage .garageRow .stepCar{height:40px}
+ #garage .place #mission{max-width:100%}
+ #garage #go strong{width:48%}
+}
+@media(orientation:landscape) and (max-width:700px){
+ #garage .garageRow{--car-cell:33.333333%}
+}

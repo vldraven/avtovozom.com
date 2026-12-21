@@ -175,7 +175,21 @@ function advanceFreely(g,dt){
 function impact(g,side,normal,kind,point={}){
  const vehicle=kind==='car'
  if(vehicle?normal<.11:g.impact||g.v<=3.2||normal<=.56)return
- const force=vehicle?normal:normal+.043*g.v+min(abs(g.slip),.73)*g.v*.47
+ if(!vehicle){
+  // Transform the tyre/rail or obstacle strike back to body space once.
+  // Panels, sound, camera and particles then share the same contact.
+  const a=g.yaw+g.twist,c=cos(a),b=sin(a)
+  const nx=point.nx??side,nz=point.nz??0
+  const lateral=c*nx-b*nz,front=b*nx+c*nz
+  const localX=point.localX??.93*(sign(lateral)||side)
+  const localZ=point.localZ??(kind==='curb'?1.42:abs(front)<.07?.32:2.02*sign(front))
+  const tangential=abs(g.v*(sin(g.travel)*nz-cos(g.travel)*nx))
+  Object.assign(point,{localX,localZ,lateral,front,tangential,normal,rear:localZ<0,
+   l:g.l+c*localX+b*localZ,s:g.s+c*localZ-b*localX,
+   zone:abs(front)>.76?(front>0?'nose':'tail'):abs(localZ)>1.08?'quarter':'door',
+   scrape:kind==='rail'&&normal<3.2&&tangential>normal*1.5})
+ }
+ const force=vehicle?normal:normal+min(normal*.5,.043*g.v+min(abs(g.slip),.73)*g.v*.47)
  const harsh=force>6.2
  g.contacts++;g.damage=clamp(g.damage+max(vehicle?.09:.65,force*force*.158),0,100)
  const fatal=force>(vehicle?29:27)||g.damage>=100
@@ -202,7 +216,7 @@ function obstacle(g,vel,dir){
  g.l-=lateral*(depth+.003)
  g.s-=along*(depth+.003)/max(.7,1-g.l*at(g.s).k)
  if(approach<=0)return
- impact(g,side,approach,kind)
+ impact(g,side,approach,kind,{nx:lateral,nz:along,localX:hit.localX,localZ:hit.localZ})
  if(g.reverse){
   // A rear impact stops reverse motion, with no forward launch or auto-turn.
   g.reverseBlocked=true
@@ -293,18 +307,23 @@ function knockPost(g){
 // the yaw rate. Integrate the sweep, so reversing lock crosses zero first.
 function burnout(g,dt,active,brake){
  const prior=g.circleRate
- if(!active&&!prior)return false
- const drive=clamp((tuning[g.car].torque-8)/5,0,1)
- const rpm=(2.34+drive*.67)*(g.gravel?.89:1)
- const target=active?rpm*g.steer*(.66+.34*g.throttle):0
- const response=brake?12:active?3.95:6.4
- g.circleRate+=(target-prior)*(1-exp(-response*dt))
- if(!active&&abs(g.circleRate)<.068){
-  g.circleRate=g.donut=0
-  g.travel=g.yaw;g.yawRate=0;g.rebound=0
-  g.v=0;g.throttle=0;g.waitForGas=true
+ if(!active){
+  if(prior){
+   // The front tyres roll out along the bonnet. Carry a small amount of
+   // rotation into tyre slip instead of finishing an arc or stopping.
+   g.travel=g.yaw
+   g.yawRate=prior*(brake?.025:.09)
+   g.slipRate=prior*(brake?.10:.32)
+   g.circleRate=0
+  }
+  g.donut*=exp(-dt*(brake?10:6.8))
+  if(g.donut<.001)g.donut=0
   return false
  }
+ const drive=clamp((tuning[g.car].torque-8)/5,0,1)
+ const rpm=(2.34+drive*.67)*(g.gravel?.89:1)
+ const target=rpm*g.steer*(.66+.34*g.throttle)
+ g.circleRate+=(target-prior)*(1-exp(-3.95*dt))
  const step=(prior+g.circleRate)*.5*dt,old=g.yaw,a=old+step
  const r=1.05
  g.l+=r*(sin(old)-sin(a))
@@ -328,17 +347,23 @@ export function simulate(g,key,dt,auto=false,steeringAssist=true){
  const align=g.align=loading&&!g.manualLoad?smooth((78-remaining)/55):0
  transmission(g,key,dt,align)
  const reverse=g.reverse
- const manual=docking||reverse||!steeringAssist&&align===0
+ const manual=docking||reverse||(!steeringAssist||g.donut>.01||cos(g.travel)<.1)&&align===0
  const slow=loading&&remaining<190
  const cap=slow?Math.sqrt(2*11.8*max(0,remaining-32)+5.7**2):90
  const final=slow?min(cap,Math.sqrt(.43+2.54*remaining),2.65+max(0,remaining-10)*.148):90
  const target=slow?max(cap-5.7,final):90
  const brake=reverse?(!key.brake||!!key.gas||g.reverseBlocked||g.s<=0):!!key.brake&&align<1
- const hand=!!key.drift&&!brake&&g.v>8&&align<.05
  const intent=Number(!!key.right)-Number(!!key.left)
+ // A new accelerator press also releases a thumb-only doughnut. Ignore
+ // the held drift button until it comes up, so the next step can't relock.
+ if(!key.drift)g.releaseLock=false
+ if(g.circleRate&&key.gas&&!g.gasDown&&!intent)g.releaseLock=true
+ g.gasDown=!!key.gas
+ const held=!!key.drift&&!g.releaseLock
+ const hand=held&&!brake&&g.v>8&&align<.05
  // Hold the handbrake at rest to stage a one-thumb burnout. Do not
  // let cruise accelerate through the entry window between touches.
- const stage=!!key.drift&&!reverse&&!brake&&!slow&&g.air<.1&&!g.spinout&&
+ const stage=held&&!reverse&&!brake&&!slow&&g.air<.1&&!g.spinout&&
   (g.v<2.6||g.circleRate!==0||g.v<9&&(!!intent||g.s<6||g.burnHold>0))
  g.burnHold=stage?(g.burnHold||0)+dt:0
  const lockDir=stage&&(g.burnHold>.29||g.circleRate!==0)?sign(g.circleRate)||1:0
@@ -370,6 +395,7 @@ export function simulate(g,key,dt,auto=false,steeringAssist=true){
  const coast=followBrake|| (pilot?clamp((g.v-cornerSpeed-.36)*2.1,0,5.75):0)
  const cruise=auto?clamp((cornerSpeed-g.v)*.45,0,1):0
  const forwardRequest=brake||g.v>target||g.rollback>.85?0:key.gas?1:g.waitForGas?0:cruise
+ if(g.circleRate&&!circle&&!key.gas&&!auto)g.throttle=0
  const request=circle?1:stage?0:reverse?Number(!brake):forwardRequest
  g.throttle=brake?0:ease(g.throttle,request,request>g.throttle?p.tipIn:p.lift)
  // A hard launch briefly exceeds the tyre limit. Cruise feeds power in cleanly.

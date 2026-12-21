@@ -1,7 +1,8 @@
 import {urbanAt} from './verge.mjs?v=30'
 import {paints,paintByName} from './paints.mjs?v=30'
 import {flow} from './traffic.mjs?v=30'
-import {district} from './urban.mjs?v=32'
+import {district} from './urban.mjs?v=41'
+import {frameBudget,pixelRatio,motionSampler} from './frame-budget.mjs?v=2'
 import {deviceFeedback} from './feedback.mjs?v=32'
 import {projectShadow} from './contact-shadow.mjs?v=30'
 import {pilot} from './pilot.mjs?v=34'
@@ -9,15 +10,15 @@ import {pose,seatWheels} from './rubber.mjs?v=30'
 import {navigatorChart,speedScale} from './cluster.mjs?v=30'
 import {rollingReflections} from './clearcoat.mjs?v=30'
 import {makeDoor} from './door.mjs?v=34'
-import {fleet,available} from './fleet.mjs?v=32'
+import {fleet,available} from './fleet.mjs?v=38'
 import {rebound} from './suspension.mjs?v=30'
 import {terminal} from './terminal.mjs?v=30'
 import {names,setupRequest} from './delivery.mjs?v=34'
 import {bindControls} from './controls.mjs?v=30'
 import * as T from 'three'
 import {rampFit,setLoading,selectRoad,at,L,init,simulate,shoulder,staged,rollingStart,coastFinish,clamp,time,readGhost,ghostPose,replayLink} from './drive.mjs?v=30'
-import {world} from './world.mjs?v=33'
-import {effects,engine} from './effects.mjs?v=34'
+import {world} from './world.mjs?v=41'
+import {effects,engine} from './effects.mjs?v=41'
 const $=id=>document.getElementById(id), body=document.body
 $('reload').onclick=()=>location.reload()
 const vec=p=>new T.Vector3(p.x,p.y,p.z)
@@ -107,7 +108,9 @@ async function play(){
  const selected=cars.get(initial,progress).catch(()=>null)
  const fallback=new Promise(resolve=>{light.onclick=()=>{cars.cancel();resolve(null)}})
  let dirty=true,captureDue=false
- const course=world(scene,!mobile,()=>{dirty=true;captureDue=true})
+ let highQuality=restore('drive-quality','auto')==='high'
+ const compact=()=>mobile&&!highQuality
+ const course=world(scene,!mobile,()=>{dirty=true;captureDue=true},compact())
  let vehicle=await Promise.race([selected,fallback])
  clearTimeout(offer);light.hidden=true
  let bootWarning=''
@@ -119,7 +122,7 @@ async function play(){
  }
  const {update,rain,asphalt}=await course,truck=terminal(scene)
  performance.mark('garage-ready')
- const urban=district(scene,()=>{dirty=true},asphalt)
+ const urban=district(scene,()=>{dirty=true},asphalt,compact)
  let mode=race||params.get('mode')==='time'?'time':params.get('mode')==='city'?'city':'load',dirt=params.get('road')==='gravel',tip=0,orbit=0,elevation=0,orbitBack=false,lastHome=0
  const loading=()=>mode!=='time'&&!free
  const offRoad=()=>id==='q3'||id==='tank'||id==='haval'||id==='jetour'
@@ -164,13 +167,20 @@ async function play(){
   const load=loading()
   body.dataset.mode=mode
   const city=mode==='city'
-  if(city)urban.prepare().catch(()=>{if(mode==='city')$('mission').textContent='Поток не загрузился. Нажмите старт для повтора.'})
   $('flowModes').hidden=!city
   $('surfaces').hidden=city||!offRoad()||!load
   for(const b of document.querySelectorAll('.modes button'))b.setAttribute('aria-pressed',String(mode===b.dataset.mode))
   for(const b of document.querySelectorAll('#surfaces button'))b.setAttribute('aria-pressed',String(rough()===(b.dataset.road==='gravel')))
   $('headline').textContent=city?'Шашки':load?rough()?'Через тайгу':'К автовозу':'Вдоль залива'
-  $('mission').textContent=city?(g.highway?'3,6 км  ·  Встречный поток вдоль залива':g.oncoming?'3,6 км  ·  Слева встречная полоса':'3,6 км  ·  Через центр и мост к автовозу'):load?rough()?'3,6 км  ·  Лесной тракт, ущелье и спуск к автовозу':first?'Ваша машина в Китае. За рулём вы. До погрузки 3,6 км.':'3,6 км  ·  Довезите машину до погрузки':race?'Вызов друга  ·  Побейте '+time(race.target):'3,6 км  ·  Заезд на время'
+  $('mission').textContent=city?(g.highway?'3,6 км · Встречный поток вдоль залива':g.oncoming?'3,6 км · Слева встречная полоса':'3,6 км · Сквозь поток к автовозу'):load?rough()?'3,6 км · Лесной тракт, ущелье и спуск к автовозу':first?'Ваша машина в Китае. За рулём вы. До погрузки 3,6 км.':'3,6 км · Довезите машину до погрузки':race?'Вызов друга · Побейте '+time(race.target):'3,6 км · Заезд на время'
+  if(city){
+   const game=g,description=$('mission').textContent
+   if(!urban.warmed)$('mission').textContent='Готовим трассу…'
+   urban.warm(renderer,camera,probe).then(()=>{
+    if(g===game&&$('mission').textContent==='Готовим трассу…')$('mission').textContent=description
+   })
+   urban.prepare().catch(()=>{if(g===game)$('mission').textContent='Поток не загрузился. Нажмите старт для повтора.'})
+  }
  }
  const reduce=matchMedia('(prefers-reduced-motion: reduce)')
  canvas.ondblclick=()=>{if(state!=='home')return;altitude=0;magnification=1;yaw=lift=look=nod=0;zoom=lens=1;angle=garageAngle();dirty=true}
@@ -188,7 +198,10 @@ async function play(){
   })
   root.replaceChildren(...swatches)
   root.style.setProperty('--count',choices.length)
-  paint(choices.indexOf(paintByName(id,restore('drive-paint-'+id,''))))
+  // A shared garage preview can name a factory paint without overwriting a saved choice.
+  const preview=id===pref&&choices.find(([name])=>name===params.get('paint'))
+  paint(choices.indexOf(preview||paintByName(id,restore('drive-paint-'+id,''))))
+  if(preview)params.delete('paint')
  }
  const refreshOffer=setupRequest(()=>({id,color:paintName()}))
  let reverseView=0
@@ -200,8 +213,10 @@ async function play(){
   best=Number(restore(recordKey(),0))||0
   $('record').textContent=g.city?'Шашки  /  До автовоза':loading()?'До автовоза':race?'Друг  '+time(race.target):best?'Рекорд  '+time(best):'Заезд на время'
  }
- let frameNo=0,hudTime=0,fpsWindow=0,samples=0,density=1,strain=0
- let highQuality=restore('drive-quality','auto')==='high'
+ let frameNo=0,hudTime=0
+ const motion=motionSampler()
+ let impactTime=-1,impactX=0,impactZ=0
+ const budget=frameBudget(mobile)
  function qualityLabel(){
   $('quality').setAttribute('aria-pressed',String(highQuality))
   $('qualityMode').textContent=highQuality?'Высокое':'Авто'
@@ -210,16 +225,21 @@ async function play(){
  $('quality').onclick=()=>{
   highQuality=!highQuality
   save('drive-quality',highQuality?'high':'auto')
-  fpsWindow=samples=strain=0;density=1
+  budget.reset(true)
   qualityLabel();resize()
  }
- function resize(){dirty=true;
+ let drawWidth=0,drawHeight=0
+ function resize(){
   if(!innerWidth||!innerHeight)return
-  camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix()
-  const budget=mobile?(highQuality?3200000:1770000):(highQuality?6400000:3920000)
-  const dpr=min(devicePixelRatio,mobile?3:2,Math.sqrt(budget/(innerWidth*innerHeight)))
-  renderer.setPixelRatio(max(min(dpr,mobile?1.22:.72),density*dpr))
-  renderer.setSize(innerWidth,innerHeight,false)
+  const race=state!=='home'&&state!=='boarding'
+  const scale=pixelRatio(mobile,highQuality,race,innerWidth,innerHeight,devicePixelRatio,budget.scale)
+  if(drawWidth===innerWidth&&drawHeight===innerHeight&&renderer.getPixelRatio()===scale)return
+  budget.reset()
+  drawWidth=innerWidth;drawHeight=innerHeight;dirty=true
+  camera.aspect=drawWidth/drawHeight;camera.updateProjectionMatrix()
+  // Mobile web views may fire both resize and orientationchange. Commit
+  // scale and dimensions together so the old aspect never gets reallocated.
+  renderer.setDrawingBufferSize(drawWidth,drawHeight,scale)
  }
  resize();window.addEventListener('resize',resize)
  window.addEventListener('orientationchange',()=>setTimeout(()=>{resize();centreChoice()},350))
@@ -247,7 +267,8 @@ async function play(){
   const garage=state==='home'&&probeReady
   scene.environment=garage?probe.texture:daylight
   scene.environmentRotation.y=garage?0:2.205
-  scene.environmentIntensity=garage?1.42:g.light==='night'?.26:g.light==='sunset'?.78:1.1
+  scene.environmentIntensity=garage?(g.light==='night'?2.25:1.42):g.light==='night'?.26:g.light==='sunset'?.78:1.1
+  renderer.toneMappingExposure=state==='home'&&g.light==='night'?1.36:1.02
  }
  const touches=new Map()
  let yaw=0,lift=0,look=0,nod=0,zoom=1,lens=1,altitude=0,magnification=1
@@ -318,6 +339,9 @@ async function play(){
   $('victory').hidden=s!=='rollout'
   const enteringFromIntro=state==='boarding'&&s==='count'
   body.dataset.state=state=s;cd=0;acc=0
+  motion.reset()
+  budget.reset(s==='home'||s==='count'||s==='end')
+  resize()
   if(s!=='run')$('dockGuide').hidden=true
   if(s==='pause'){
    for(const b of loadingButtons)b.hidden=!loading()
@@ -339,7 +363,7 @@ async function play(){
    touches.clear();orbit=elevation=tip=0;orbitBack=false;drag=null
    $('viewTip').hidden=$('slideHud').hidden=true;body.classList.remove('loaded')
    if(s==='home'){
-    altitude=0;magnification=1;angle=garageAngle();density=1;fpsWindow=samples=strain=0;resize()
+    altitude=0;magnification=1;angle=garageAngle()
     body.classList.toggle('first',first);centreChoice()
     mission()
    }
@@ -361,6 +385,15 @@ async function play(){
  }
  const options=[...document.querySelectorAll('[data-car]')]
  const strip=options[0].parentElement
+ function neighbour(btn){
+  const edge=document.createElement('button')
+  edge.type='button';edge.className='neighbour';edge.tabIndex=-1
+  edge.textContent=btn.textContent;edge.setAttribute('aria-label',btn.getAttribute('aria-label'))
+  edge.onclick=()=>select(btn.dataset.car)
+  return edge
+ }
+ strip.prepend(...options.slice(-2).map(neighbour))
+ strip.append(...options.slice(0,2).map(neighbour))
  let targetCar='',settleTimer,scrolling=false,touching=false,highlight=''
  function centreChoice(){
   const btn=options.find(b=>b.dataset.car===(targetCar||id))
@@ -411,9 +444,12 @@ async function play(){
   model=ready;car=model.car
   coat.apply(model.paint)
   Object.assign(model.paint,{clearcoat:1,clearcoatRoughness:.064,envMapIntensity:1.27,roughness:id==='tank'?.219:.182})
+  model.trim=[]
   car.traverse(o=>{if(o.isMesh&&o.material.isMeshStandardMaterial&&!o.material.transparent){
    o.castShadow=true;o.receiveShadow=true
+   if(o.material!==model.paint)model.trim.push(o)
   }})
+  model.trimShadows=true
   scene.add(car);crash.bind(car);rider.mount(car,id);model.dent();palette()
   $('handling').textContent=id==='q3'?'Audi  /  Q3':id==='corolla'?'Toyota  /  Corolla':id==='jetour'?'Jetour  /  Dashing':id==='haval'?'Haval  /  Big Dog II':id==='univ'?'Changan  /  UNI-V':id==='g20'?'BMW 3 Series  /  G20':id==='su7'?'Электро  /  Быстрый старт':id==='m4'?'Спорт  /  Дрифт':id==='tank'?'Внедорожник  /  4×4':'Комфорт  /  Плавный ход'
   $('go').dataset.mode=id
@@ -466,7 +502,11 @@ async function play(){
  }
  choose(initial,vehicle);vehicle=null
  if(bootWarning)switchNotice(bootWarning)
- for(const b of document.querySelectorAll('.modes button'))b.onclick=()=>{if(mode==='city'&&!urban.ready&&!pending.hidden){version++;cars.cancel();switchNotice('')}mode=b.dataset.mode;g=fresh();mission();probeReady=false;captureDue=true;dirty=true}
+ for(const b of document.querySelectorAll('.modes button'))b.onclick=()=>{
+  if(mode===b.dataset.mode)return
+  if(mode==='city'&&!targetCar&&!pending.hidden){version++;switchNotice('')}
+  mode=b.dataset.mode;g=fresh();mission();probeReady=false;captureDue=true;dirty=true
+ }
  for(const b of document.querySelectorAll('#surfaces button'))b.onclick=()=>{dirt=b.dataset.road==='gravel';g=fresh();mission();probeReady=false;captureDue=true;dirty=true}
  options.forEach(b=>b.onclick=()=>select(b.dataset.car))
  canvas.onpointerdown=e=>{
@@ -533,13 +573,13 @@ async function play(){
   if($('go').disabled)return
   switchNotice('')
   if(sound)audio.init()
-  if(mode==='city'&&!urban.ready){
+  if(mode==='city'&&(!urban.ready||!urban.warmed)){
    const request=++version
    switchNotice('Загружаем машины для потока',true)
-   urban.prepare(p=>{
+   Promise.all([urban.warm(renderer,camera,probe),urban.prepare(p=>{
     if(version!==request||mode!=='city')return
     pending.firstElementChild.textContent=p>95?'Готовим поток…':'Загружаем поток · '+p+'%'
-   }).then(()=>{
+   })]).then(()=>{
     if(request!==version)return
     switchNotice('')
     if(mode==='city'&&state==='home'&&!document.hidden){mission();start()}
@@ -643,20 +683,28 @@ async function play(){
   set('end')
  }
  const drawChart=navigatorChart($('track'))
+ const distance=new Intl.NumberFormat('ru-RU')
+ let chartAge=0
+ function label(id,value){
+  const el=$(id),text=String(value)
+  if(el.textContent!==text)el.textContent=text
+ }
  speedScale($('ring').parentElement)
  const ring=$('ring').getTotalLength()
  function hud(dt,gear){
   $('tachNeedle').setAttribute('transform','rotate('+(-138+276*clamp(id==='su7'?g.v/65:g.rpm/8000,0,1))+' 100 102)')
   body.classList.toggle('reverse',g.reverse)
-  $('gear').textContent=g.reverse?'R':id==='a06'||id==='su7'?'D':gear;$('rpm').style.strokeDasharray=ring;$('rpm').style.strokeDashoffset=ring*(1-(id==='a06'||id==='su7'?clamp(g.v/65,0,1):clamp(g.rpm/8000,0,1)))
-  $('speed').textContent=Math.round(g.v*3.6);$('timer').textContent=loading()?Math.ceil(L-g.s).toLocaleString('ru-RU')+' м':free?'Свободный заезд':time(g.t+g.penalty)
+  label('gear',g.reverse?'R':id==='a06'||id==='su7'?'D':gear)
+  $('rpm').style.strokeDasharray=ring;$('rpm').style.strokeDashoffset=ring*(1-(id==='a06'||id==='su7'?clamp(g.v/65,0,1):clamp(g.rpm/8000,0,1)))
+  label('speed',Math.round(g.v*3.6))
+  label('timer',loading()?distance.format(Math.ceil(L-g.s))+' м':free?'Свободный заезд':time(g.t+g.penalty))
   $('life').style.width=(100-g.damage)+'%';$('life').style.background=g.damage>68?'#ff6a48':'#76f5cc'
-  $('condition').textContent=(g.damage>=70?'Мотор повреждён · Кузов':'Кузов')+' '+Math.round(100-g.damage)+'%'
+  label('condition',(g.damage>=70?'Мотор повреждён · Кузов':'Кузов')+' '+Math.round(100-g.damage)+'%')
   $('meter').style.width=(100*g.s/L)+'%'
   const line=$('km')
   if(!loading()){
-   const label=steeringAssist?(auto?'Автогаз  ·  ':''):'Без помощи  ·  '
-   line.textContent=label+'До финиша  '+Math.max(0,Math.round(L-g.s)).toLocaleString('ru-RU')+' м'
+   const prefix=steeringAssist?(auto?'Автогаз  ·  ':''):'Без помощи  ·  '
+   line.textContent=prefix+'До финиша  '+distance.format(Math.max(0,Math.round(L-g.s)))+' м'
   }else if(g.s>L-155)line.textContent=g.s>L-30?'Заезд на платформу':'Плавно тормозим'
   else if(g.city)line.textContent=g.t-g.passTime<1.6?g.lastPass+'  ×'+g.chain+'    ·    Всего '+g.passes:'Обгонов '+g.passes+'   ·   Впритирку '+g.closePasses
   else if(!steeringAssist)line.textContent=auto?'Без помощи в поворотах  ·  Автогаз':g.v<1?'Без помощи  ·  Удерживайте газ':'Без помощи в поворотах'
@@ -689,7 +737,7 @@ async function play(){
   }
   $('zone').textContent=g.gravel?(g.s<840?'Лесной тракт':g.s<1330?'Ущелье':g.s<2500?'Сопки':g.s<3400?'Спуск':'Погрузка'):g.city&&(!g.highway||g.s>=3200)?(g.s<600?'Центр':g.s<900?'Объездная':g.s<1300?'Мост':g.s<3200?'Побережье':'Терминал'):g.s<900?'Побережье':g.s<1320?'Мост':g.s<2730?'Перевал':'Бухта'
   notice-=dt
-  if(notice<=0)$('notice').textContent=''
+  if(notice<=0)label('notice','')
   $('slideHud').hidden=!(g.linger>0&&g.combo>=1&&state==='run'&&notice<=0)
   if(!$('slideHud').hidden){
    raceType($('metres'),Math.floor(g.combo))
@@ -701,7 +749,10 @@ async function play(){
   if(state==='run'&&g.spinout&&notice<=0){$('notice').dataset.detail='Занос';raceType($('notice'),'Разворот',true);notice=.16;$('slideHud').hidden=true}
   if(state==='run')tip-=dt
   $('viewTip').hidden=state==='crash'||state==='count'||!dock.hidden||tip<=0||g.linger>0||g.donut>.05||g.align>.1||notice>0
-  drawChart(g)
+  chartAge+=dt
+  if(!compact()||state!=='run'||chartAge>=(budget.level?1/15:1/24)){
+   drawChart(g);chartAge=0
+  }
  }
  function raceType(el,value,word=false){
   const text=String(value)
@@ -714,21 +765,18 @@ async function play(){
   })
   el.replaceChildren(...glyphs)
  }
+ let firstFrame=true
  function frame(now){
+  if(state==='home'&&g.city&&!urban.warmed){requestAnimationFrame(frame);return}
   if(state==='home'&&!dirty&&(reduce.matches||now-lastHome<38)){requestAnimationFrame(frame);return}
   lastHome=now
-  const dt=min(.27,(now-prev)*.001);prev=now
-  // Ignore compilation during boarding/countdown. Shed secondary passes before reducing resolution.
-  if(state==='run'&&cd>1&&!highQuality&&dt<.23){
-   fpsWindow+=dt;samples++
-   if(fpsWindow>(mobile?1:1.65)){
-    const fps=samples/fpsWindow
-    strain=clamp(strain+(fps<(mobile?35:28)?1:fps>49?-1:0),0,4)
-    const next=(mobile?[1,.93,.83,.74,.65]:[1,1,.93,.86,.79])[strain]
-    if(next!==density){density=next;resize()}
-    fpsWindow=samples=0
-   }
+  const dt=clamp((now-prev)*.001,0,.27);prev=now
+  if(state==='run'&&cd>(mobile?.32:1)&&!highQuality&&!document.hidden){
+   const scale=budget.scale
+   budget.tick(dt)
+   if(scale!==budget.scale)resize()
   }
+  const strain=budget.level
   if((state==='home'&&scrolling)||(!dirty&&(state==='pause'||state==='end'))){requestAnimationFrame(frame);return}
   // Water keeps moving in the garage, but the car's shadow is static until a door or a model changes.
   renderer.shadowMap.needsUpdate=state!=='home'||dirty||!!inspect
@@ -749,12 +797,15 @@ async function play(){
    const until=performance.now()
    while(acc>=1/120){
     acc-=1/120
+    if(acc<1/120)motion.save(g)
     simulate(g,sample(until-acc*1000),1/120,auto,steeringAssist)
    }
    feedback.step(g,clock,id==='su7'||id==='a06')
    for(const h of g.hits){
     if(h.kind!=='sign')model.dent(h.side,h.force,h)
     crash.hit(g,h);if(sound)audio.collision(h)
+    const kick=Math.min(.23,h.force*.011)*(h.scrape?.34:1)
+    impactTime=clock;impactX=(h.lateral??h.side)*kick;impactZ=(h.front??0)*kick
     $('notice').classList.toggle('hard',h.harsh)
     const contact=h.kind==='car'?({nose:'Спереди',tail:'Сзади',quarter:'Крыло',door:'В бок'})[h.zone]:({tree:'Дерево',rail:'Отбойник',curb:'Бордюр',rock:'Камень',sign:'На обочине'})[h.kind]
     const penalty=loading()||free||h.kind==='sign'?'':h.harsh?'  +1,5 с':'  +0,5 с'
@@ -780,7 +831,6 @@ async function play(){
    if(cd>4.46)showResult()
   }
   if(state==='dock'&&g.city)flow(g,dt)
-  if((state==='rollout'||state==='dock'||state==='end')&&density!==1){density=1;resize()}
   if(state==='rollout'){
    rollout+=dt
    const b=clamp(rollout/3.85,0,1)
@@ -792,10 +842,14 @@ async function play(){
    if(b>=1)showResult()
   }
   if(state==='dock'&&cd>(reduce.matches?1.4:4.75))showResult()
+  drawFrame(state==='run'?motion.sample(g,acc*120):g,dt,strain,now)
+  requestAnimationFrame(frame)
+ }
+ function drawFrame(g,dt,strain,now){
   const gear=g.reverse?'R':g.gear
   reverseView+=((g.reverse?1:0)-reverseView)*(1-Math.exp(-dt*5.6))
   truck.visible=loading()&&g.s>L-490
-  pose(car,g);update(g.s,clock,loading(),rough(),car,g);urban.update(g)
+  pose(car,g);update(g.s,clock,loading(),rough(),car,g);urban.update(g,state==='count'||state==='run')
   if(!g.fall&&state!=='home'&&state!=='boarding')seatWheels(g,car)
   model.update(g.reverse?-g.v:g.v+g.spin*15,g.wheel,g.brake,dt,g.wheelLift,g.spin,g.rearLock,g.reverse)
   const ghost=model.ghost
@@ -924,12 +978,31 @@ async function play(){
     target.lerp(car.position.clone().add(new T.Vector3(0,.84+high-(tall?.54:0)*b,0)),smooth(rollout/1.05))
     camera.fov+=( (tall?73:48)-camera.fov)*b
    }
-   if(!reduce.matches)camera.position.y+=(Math.random()-.5)*g.shake
+   if(!reduce.matches){
+    const age=clock-impactTime
+    if(age>=0&&age<.62){
+     const spring=sin(age*38)*Math.exp(-age*8)*(cam===0?1:.34)
+     const a=at(g.s).a+g.yaw
+     camera.position.x+=spring*(impactX*cos(a)+impactZ*sin(a))
+     camera.position.z+=spring*(impactX*sin(a)-impactZ*cos(a))
+    }
+    camera.position.y+=sin(clock*51)*g.shake*.29
+   }
    hudTime+=dt
    if(!mobile||hudTime>=1/32||state!=='run'){hud(hudTime,gear);hudTime=0}
   }
   projectShadow(car,g)
-  model.lod(inspect&&seat>.72?2:cam,state==='run'&&(id==='tank'&&!drag&&abs(orbit)<.01&&g.s<L-42||density<.81&&cam!==0))
+  const chase=cam===0&&!drag&&abs(orbit)<.01&&g.s<L-42
+  const roadView=compact()&&(state==='count'||state==='run'||state==='pause')
+  model.road?.use(roadView&&chase)
+  model.lod(inspect&&seat>.72?2:cam,state==='run'&&(id==='tank'&&chase||budget.scale<.81&&cam!==0))
+  // The moving shell casts the sun shadow. Contact shadows under tyres and
+  // chassis remain in place without drawing the interior in the shadow pass.
+  const castTrim=!roadView
+  if(model.trimShadows!==castTrim){
+   model.trimShadows=castTrim
+   for(const mesh of model.trim)mesh.castShadow=castTrim
+  }
   if(doorKit)doorKit.show(smooth((opening-.13)/.87)*(1-smooth((seat-.32)/.39)))
   const driving=state!=='home'&&!inspect
   rider.move(g,cam===0&&driving||state==='home'&&seat<.32,cam===2&&driving||seat>=.32)
@@ -937,17 +1010,29 @@ async function play(){
   model.dials?.(g);camera.lookAt(target);camera.updateProjectionMatrix();crash.draw(g,dt,car,state)
   audio.draw(g,sound&&!document.hidden&&['run','count','crash','dock','rollout'].includes(state),g.throttle>.5,gear,state,cam===2)
   reflect()
-  model.live?.draw(g,renderer,scene,clock,cam===2||seat>.72,state==='run'&&strain>=1,loading())
   const shareFrame=mobile&&state==='run'&&!highQuality
   const odd=++frameNo%2
+  // Mirror, clearcoat and wet road read the same scene transforms.
+  if(shareFrame){scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false}
+  model.live?.draw(g,renderer,scene,clock,cam===2||seat>.72,state==='run'&&strain>=1,loading())
   if(!shareFrame||odd&&cam!==2)coat.render(car,g,clock,state!=='home'&&state!=='boarding',state==='run'&&strain>=1)
   if(!shareFrame||!odd||cam===2)rain(renderer,camera,g,car,clock,state==='home',state==='run'&&strain>=1)
   renderer.render(scene,camera)
+  scene.matrixWorldAutoUpdate=true
+  if(firstFrame){firstFrame=false;performance.mark('garage-first-frame')}
   if(state==='home')positionHandle()
-  requestAnimationFrame(frame)
  }
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();interrupt();body.dataset.state='load';$('loadText').textContent='Графика приостановлена. Перезапустите игру.';$('reload').hidden=false})
  canvas.addEventListener('webglcontextrestored',()=>location.reload(),{once:true})
- set('home');frame(performance.now());performance.mark('garage-first-frame')
+ set('home');frame(performance.now())
+ // Wait for the garage to paint. No city textures or large traffic pack
+ // until the driver actually selects this mode.
+ const warmCity=()=>{
+  if(state!=='home'||document.hidden||mode==='city'||scrolling||targetCar||inspect||drag)return
+  urban.warm(renderer,camera,probe)
+  const net=navigator.connection
+  if(!net?.saveData&&!/2g/.test(net?.effectiveType))urban.preload().catch(()=>{})
+ }
+ setTimeout(()=>window.requestIdleCallback?requestIdleCallback(warmCity,{timeout:900}):warmCity(),350)
 }
 play().catch(err=>{console.error(err);body.dataset.state='load';$('loadText').textContent=/WebGL/i.test(err.message)?'Не удалось запустить 3D. Проверьте доступ к WebGL 2 и обновите страницу.':'Часть игры не загрузилась. Проверьте соединение.';$('reload').hidden=false})
