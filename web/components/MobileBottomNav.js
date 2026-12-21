@@ -168,8 +168,18 @@ export default function MobileBottomNav() {
     router.pathname === "/catalog" || router.pathname === "/catalog/[[...slug]]" || router.pathname.startsWith("/cars/");
   const isBlogNav = router.pathname === "/blog" || router.pathname.startsWith("/blog/");
   const showAdd = Boolean(token && canCreateListings(me?.role));
-  // 6 consumer tabs + optional «+» for dealer/admin
-  const colCount = 6 + (showAdd ? 1 : 0);
+  // Обзорный режим прячет гостевые чаты/избранное/вход, но админу (единственный
+  // залогиненный) пункты оставляем — иначе сетка dock считается на 7 колонок
+  // при 5 видимых и меню «съезжает» влево с пустотой справа.
+  const showMessages = Boolean(token) || !reviewMode;
+  const showFavorites = Boolean(token) || !reviewMode;
+  const showProfileOrLogin = Boolean(token) || !reviewMode;
+  const colCount =
+    3 + // Главная, Каталог, Блог
+    (showMessages ? 1 : 0) +
+    (showFavorites ? 1 : 0) +
+    (showAdd ? 1 : 0) +
+    (showProfileOrLogin ? 1 : 0);
   const staffListingActive =
     router.pathname === "/staff/new-listing" || router.pathname === "/staff/edit-listing";
   const authNext = router.asPath || "/";
@@ -210,9 +220,9 @@ export default function MobileBottomNav() {
           <span className="mobile-dock__label">Блог</span>
         </Link>
 
-        {reviewMode ? null : token ? (
+        {token ? (
           <HeaderMessagesLink token={token} variant="dock" />
-        ) : reviewMode ? null : (
+        ) : showMessages ? (
           <Link href="/messages" className="mobile-dock__item">
             <span className="mobile-dock__icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
@@ -226,11 +236,11 @@ export default function MobileBottomNav() {
             </span>
             <span className="mobile-dock__label">Чаты</span>
           </Link>
-        )}
+        ) : null}
 
-        {reviewMode ? null : token ? (
+        {token ? (
           <HeaderFavoritesLink token={token} variant="dock" />
-        ) : reviewMode ? null : (
+        ) : showFavorites ? (
           <Link href={dockAuthHref("/favorites")} className="mobile-dock__item">
             <span className="mobile-dock__icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden>
@@ -245,7 +255,7 @@ export default function MobileBottomNav() {
             </span>
             <span className="mobile-dock__label">Избранное</span>
           </Link>
-        )}
+        ) : null}
 
         {showAdd ? (
           <Link
@@ -262,14 +272,14 @@ export default function MobileBottomNav() {
 
         {token ? (
           <HeaderProfileLink token={token} me={me} layout="dock" />
-        ) : reviewMode ? null : (
+        ) : showProfileOrLogin ? (
           <Link href={dockAuthHref(authNext)} className="mobile-dock__item">
             <span className="mobile-dock__icon">
               <LoginIcon />
             </span>
             <span className="mobile-dock__label">Войти</span>
           </Link>
-        )}
+        ) : null}
       </div>
     </nav>
   );
