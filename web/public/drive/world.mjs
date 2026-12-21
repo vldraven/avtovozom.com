@@ -3,7 +3,7 @@ import {afterRain} from './rain.mjs?v=30'
 import {crossing} from './span.mjs?v=32'
 import {bay,evergreen,sedge,headland} from './bay.mjs?v=37'
 import * as T from 'three'
-import {urbanAt,edge,features,shoulder,signOffset} from './verge.mjs?v=30'
+import {urbanAt,streets,edge,features,shoulder,signOffset} from './verge.mjs?v=30'
 import {at,L,clamp,currentRoad} from './drive.mjs?v=30'
 const {sin,cos,abs,max,min}=Math
 const vec=p=>new T.Vector3(p.x,p.y,p.z)
@@ -305,11 +305,10 @@ export async function world(scene,fast,redraw,compact=false){
   }
   }
   const chunk={start,group,forest,mounds,fine:[]};chunks.push(chunk)
+  // Town always supplies its own sidewalks, lane markings and scenery.
+  // The coast is shared with non-traffic modes, so it still needs both.
+  const paved=terrainKey==='town'&&streets(start)
   for(const d of [-1,1]){
-   const terrain=(s,l)=>rise(s,l)-(dirt?0:clamp(min(s-900,1300-s)/4,0,1)*1.1)
-   strip(sand,[6.26,7.1,8,9,10,11,12,14,16,18,19,20,21,22,23,24,25,26].map(a=>[a*d,a===6.26?-.013:0]),terrain,5)
-   strip(bank,[26,27,28,30,32,34,36,39,44,51,58,64,69,74].map(a=>[a*d,0]),terrain,7)
-   strip(line,[[d*5.07,.014],[d*5.21,.014]],flat)
    for(let s=start;s<end;s+=4){
     const a=-at(s).a
     const k=at(s).k
@@ -323,6 +322,11 @@ export async function world(scene,fast,redraw,compact=false){
      posts.push({obj,s,d,a,ground:at(s,d*9.45,rise(s,d*9.45)),street:at(s,d*6.08)})
     }
    }
+   if(paved)continue
+   const terrain=(s,l)=>rise(s,l)-(dirt?0:clamp(min(s-900,1300-s)/4,0,1)*1.1)
+   strip(sand,[6.26,7.1,8,9,10,11,12,14,16,18,19,20,21,22,23,24,25,26].map(a=>[a*d,a===6.26?-.013:0]),terrain,5)
+   strip(bank,[26,27,28,30,32,34,36,39,44,51,58,64,69,74].map(a=>[a*d,0]),terrain,7)
+   strip(line,[[d*5.07,.014],[d*5.21,.014]],flat)
    for(const item of features(start,dirt)){
     if(item.side!==d)continue
     const {s,l,kind,w,h,t,a,r}=item,y=rise(s,l),p=at(s,l,y)
@@ -399,6 +403,7 @@ export async function world(scene,fast,redraw,compact=false){
     }
    }
   }
+  if(paved)return
   for(let s=start;s<end;s+=10){
    const p=at(s,0,.018)
    add(box,line,p,.155,.008,4,-p.a,Math.atan(p.grade),p.bank)

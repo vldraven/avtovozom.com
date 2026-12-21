@@ -4,7 +4,7 @@ import {streetKit} from './street.mjs?v=37'
 import {streets,urbanAt} from './verge.mjs?v=30'
 import {paints} from './paints.mjs?v=30'
 import * as T from 'three'
-import {currentRoad,at,clamp,L} from './drive.mjs?v=30'
+import {currentRoad,selectRoad,at,clamp,L} from './drive.mjs?v=30'
 import {dimensions,roadFrame,bodies,sockets,mountedPoint} from './traffic.mjs?v=30'
 
 function bitmap(w,h,paint){
@@ -99,26 +99,43 @@ function finish(colour,axle,id){
  m.tailSignal=optics(m,id,true)
  return m
 }
-async function readPool(progress,compact){
- const r=await fetch(compact?'./assets/boulevard-mobile.bin?v=1':'./assets/boulevard.bin?v=5',{cache:'force-cache'})
- if(!r.ok)throw Error('traffic '+r.status)
- const total=Number(r.headers.get('content-length'))||(compact?3937366:12662905)
- let loaded=0
- const meter=new TransformStream({transform(chunk,writer){
-  loaded+=chunk.byteLength;progress(Math.min(95,Math.floor(95*loaded/total)))
-  writer.enqueue(chunk)
- }})
- const b=await new Response(r.body.pipeThrough(meter).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer(),v=new DataView(b)
+const pools={start:['boulevard-start.bin?v=1',600027],mobile:['boulevard-mobile.bin?v=1',3937366],full:['boulevard.bin?v=5',12662905]}
+async function downloadPool(tier,progress){
+ const [name,estimate]=pools[tier],controller=new AbortController()
+ let timer,loaded=0
+ // A stalled response must not leave Start disabled. A slow connection
+ // which is still delivering bytes can take longer than this.
+ function watch(){
+  clearTimeout(timer)
+  timer=setTimeout(()=>controller.abort(),12000)
+ }
+ watch()
+ try{
+  const r=await fetch('./assets/'+name,{cache:'force-cache',signal:controller.signal,priority:tier==='start'?'high':'low'})
+  if(!r.ok)throw Error('traffic '+r.status)
+  const total=Number(r.headers.get('content-length'))||estimate
+  const meter=new TransformStream({transform(chunk,writer){
+   watch();loaded+=chunk.byteLength
+   progress(Math.min(95,Math.floor(95*loaded/total)))
+   writer.enqueue(chunk)
+  }})
+  return await new Response(r.body.pipeThrough(meter).pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+ }finally{clearTimeout(timer)}
+}
+async function readPool(tier,progress=()=>{}){
+ const b=await downloadPool(tier,progress),v=new DataView(b)
  progress(96)
  const palette=[0xffffff,0x151a20,0x191b20,0x59616c,0xbfc7cc,0xde241c,0xd4f2ff,0x122134].map(value=>new T.Color(value).toArray().map(channel=>Math.round(channel*255)))
  let j=0
  const rows=[]
  for(const [id,front,rear,radius] of [[0,-1.552,1.264,.328],[6,-1.36,1.388,.357],[1,-1.452,1.337,.371],[4,-1.36,1.37,.34],[5,-1.49,1.418,.367],[7,-1.466,1.28,.371]]){
+  if(j&&tier!=='start')await new Promise(resolve=>setTimeout(resolve,0))
   const n=v.getUint32(j,true),nidx=v.getUint32(j+4,true)*3,nfar=v.getUint32(j+8,true)*3;j+=12
   const geometry=new T.BufferGeometry(),pos=new Float32Array(n*3),norm=new Int8Array(n*3),col=new Uint8Array(n*3),tags=new Uint8Array(n)
   for(let i=0;i<n;i++,j+=10){
    tags[i]=v.getUint8(j+9)
-   col.set(palette[tags[i]%8],3*i)
+   const rgb=palette[tags[i]%8]
+   col[3*i]=rgb[0];col[3*i+1]=rgb[1];col[3*i+2]=rgb[2]
    for(let k=0;k<3;k++){pos[i*3+k]=v.getInt16(j+2*k,true)*.0001;norm[i*3+k]=v.getInt8(j+6+k)}
   }
   geometry.setAttribute('position',new T.BufferAttribute(pos,3))
@@ -126,12 +143,14 @@ async function readPool(progress,compact){
   geometry.setAttribute('color',new T.BufferAttribute(col,3,true))
   geometry.setAttribute('part',new T.BufferAttribute(tags,1))
   geometry.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nidx*4)),1));j+=nidx*4
-  const far=new T.BufferGeometry()
-  for(const [attr,buffer] of Object.entries(geometry.attributes))far.setAttribute(attr,buffer)
-  far.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nfar*4)),1));j+=nfar*4
   geometry.computeBoundingSphere()
-  far.boundingSphere=geometry.boundingSphere
-  geometry.far=far
+  if(nfar){
+   const far=new T.BufferGeometry()
+   for(const [attr,buffer] of Object.entries(geometry.attributes))far.setAttribute(attr,buffer)
+   far.setIndex(new T.BufferAttribute(new Uint32Array(b.slice(j,j+nfar*4)),1));j+=nfar*4
+   far.boundingSphere=geometry.boundingSphere
+   geometry.far=far
+  }
   const body=new T.Mesh(geometry)
   body.userData.axle=[front,rear,radius];body.castShadow=body.receiveShadow=true;rows[id]=body
  }
@@ -218,7 +237,7 @@ function avenueFacade(i,redraw){
   tex.needsUpdate=glow.needsUpdate=true
  }
  paint()
- new T.ImageLoader().load('./assets/'+(i?'brick_wall_09':'red_bricks_02')+'.jpg',photo=>{paint(photo);redraw()})
+ mat.refine=()=>new T.ImageLoader().load('./assets/'+(i?'brick_wall_09':'red_bricks_02')+'.jpg',photo=>{paint(photo);redraw()})
  return mat
 }
 export function district(scene,redraw,asphalt,compact=()=>false){
@@ -246,9 +265,16 @@ export function district(scene,redraw,asphalt,compact=()=>false){
   }
   c.fillStyle='#14212b';c.font='bold 125px sans-serif';c.textAlign='center';c.fillText('60',128,171)
  }),alphaTest:.65,side:T.DoubleSide})
+ let refined=false
  function cladding(){
   if(bricks.length)return
   bricks.push(avenueFacade(0,redraw),avenueFacade(1,redraw))
+ }
+ function refine(){
+  if(refined)return
+  refined=true
+  cladding()
+  for(const mat of bricks)mat.refine()
   const paving=new T.TextureLoader().load('./assets/concrete_pavement.jpg',()=>redraw())
   paving.wrapS=paving.wrapT=T.RepeatWrapping;paving.anisotropy=4;paving.colorSpace=T.SRGBColorSpace
   tiles.map=paving;tiles.color.setHex(0xafb8bd);tiles.needsUpdate=true
@@ -611,18 +637,45 @@ export function district(scene,redraw,asphalt,compact=()=>false){
  const plates=[[.739,2.266,.485,-2.354],[.788,2.31,.539,-2.396],[.54,4.681],[.758,2.358],[.504,2.467,.465,-2.291],[.516,2.478,.491,-2.518],[.91,2.217,.514,-2.312],[.575,2.211,.63,-2.393]]
  const finishes=new Map(),nearRange=matchMedia('(pointer:coarse)').matches?24:43
  const fleet=dimensions.map(()=>[]),used=new Uint8Array(dimensions.length)
- let job,models,layout,listener,percent=0
+ let job,models,layout,listener,percent=0,detailJob,starter
+ function upgrade(){
+  if(!starter||detailJob)return
+  detailJob=readPool(compact()?'mobile':'full').then(rows=>{
+   // Swap meshes between frames, preserving traffic, motion and damage.
+   const old=models
+   models=rows;starter=false
+   rows.forEach((body,type)=>{
+    for(const car of fleet[type])car.userData.rig.body.geometry=body.geometry
+    if(body.material.map){
+     for(const [key,mat] of finishes)if(Math.floor(key/100)===type)mat.map=body.material.map
+    }
+    old[type].geometry.dispose()
+    old[type].material.map?.dispose()
+    old[type].material.dispose()
+   })
+   redraw()
+  }).catch(()=>{detailJob=null}) // Keep all eight cars if the network drops.
+ }
+ function preload(){
+  if(!job)job=readPool('start',report).then(rows=>{
+   models=rows;starter=true;percent=100
+  }).catch(err=>{job=null;percent=0;throw err})
+  return job
+ }
+ function report(value){
+  if(value===percent)return
+  percent=value;listener?.(value)
+ }
  function prepare(progress){
   if(progress){listener=progress;listener(percent)}
-  const report=value=>{
-   if(value===percent)return
-   percent=value;listener?.(value)
-  }
-  if(!job)job=(compact()?readPool(report,true).catch(()=>readPool(report,false)):readPool(report,false))
-    .then(rows=>{models=rows;percent=100;redraw()})
-    .catch(err=>{job=null;percent=0;throw err})
-    .finally(()=>{listener=null})
-  return job
+  return preload().catch(err=>{
+   if(err.name==='AbortError')throw err
+   // Older hosts can have the normal pack but no entry pack yet.
+   if(!job)job=readPool(compact()?'mobile':'full',report).then(rows=>{
+    models=rows;percent=100
+   }).catch(err=>{job=null;percent=0;throw err})
+   return job
+  }).then(()=>{upgrade();refine();redraw()}).finally(()=>{listener=null})
  }
  function vehicle(o,distance=0){
   const type=o.type,index=used[type]++,parked=o.parked
@@ -716,7 +769,40 @@ export function district(scene,redraw,asphalt,compact=()=>false){
   rig.beams.visible=!!o.against||night.value>.3
  }
  const bus={type:2,s:3551,l:7.78,parked:true,skew:0}
- return {prepare,get ready(){return !!models},update(g,staging=false){
+ // Warm only a representative block. Compile the main view, the wet road
+ // and the showroom cube separately, without drawing to the visible canvas.
+ let warmJob,warmed=false
+ async function compile(renderer,camera,probe){
+  const previous=currentRoad
+  if(!layout){
+   try{selectRoad('town');build(0);layout='town'}
+   finally{selectRoad(previous)}
+  }
+  const block=sections.get(0)
+  if(!block)return
+  for(const pass of ['view','road','cube']){
+   const target=renderer.getRenderTarget(),shadows=renderer.shadowMap.enabled
+   let done
+   try{
+    if(pass!=='view')renderer.setRenderTarget(probe)
+    if(pass==='cube')renderer.shadowMap.enabled=false
+    done=renderer.compileAsync(block,camera,scene)
+   }finally{
+    renderer.shadowMap.enabled=shadows
+    renderer.setRenderTarget(target)
+   }
+   await done
+  }
+ }
+ function warm(renderer,camera,probe){
+  if(!warmJob){
+   const timeout=new Promise(resolve=>setTimeout(resolve,1800))
+   warmJob=Promise.race([compile(renderer,camera,probe),timeout])
+    .catch(()=>{}).finally(()=>{warmed=true;redraw()})
+  }
+  return warmJob
+ }
+ return {prepare,preload,warm,get warmed(){return warmed},get ready(){return !!models},update(g,showTraffic=false){
   city.visible=!!g.city
   if(!city.visible)return
   if(layout!==currentRoad){
@@ -751,7 +837,7 @@ export function district(scene,redraw,asphalt,compact=()=>false){
   night.value=g.light==='night'?1:g.light==='sunset'?.43:0
   used.fill(0)
   // Warm the traffic shaders during the countdown, before acceleration begins.
-  if(g.t>0||staging)for(const o of g.traffic)if(o.s>=0&&o.s>g.s-44&&o.s<g.s+235&&o.s<=3495)vehicle(o,Math.abs(g.s-o.s))
+  if(g.t>0||showTraffic)for(const o of g.traffic)if(o.s>=0&&o.s>g.s-44&&o.s<g.s+235&&o.s<=3495)vehicle(o,Math.abs(g.s-o.s))
   if(g.s>3280)vehicle(bus)
   fleet.forEach((line,i)=>{for(let j=used[i];j<line.length;j++)line[j].visible=false})
  }}

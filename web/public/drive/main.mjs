@@ -1,7 +1,7 @@
 import {urbanAt} from './verge.mjs?v=30'
 import {paints,paintByName} from './paints.mjs?v=30'
 import {flow} from './traffic.mjs?v=30'
-import {district} from './urban.mjs?v=38'
+import {district} from './urban.mjs?v=39'
 import {frameBudget,pixelRatio} from './frame-budget.mjs?v=1'
 import {deviceFeedback} from './feedback.mjs?v=32'
 import {projectShadow} from './contact-shadow.mjs?v=30'
@@ -17,7 +17,7 @@ import {names,setupRequest} from './delivery.mjs?v=34'
 import {bindControls} from './controls.mjs?v=30'
 import * as T from 'three'
 import {rampFit,setLoading,selectRoad,at,L,init,simulate,shoulder,staged,rollingStart,coastFinish,clamp,time,readGhost,ghostPose,replayLink} from './drive.mjs?v=30'
-import {world} from './world.mjs?v=38'
+import {world} from './world.mjs?v=39'
 import {effects,engine} from './effects.mjs?v=35'
 const $=id=>document.getElementById(id), body=document.body
 $('reload').onclick=()=>location.reload()
@@ -167,13 +167,20 @@ async function play(){
   const load=loading()
   body.dataset.mode=mode
   const city=mode==='city'
-  if(city)urban.prepare().catch(()=>{if(mode==='city')$('mission').textContent='Поток не загрузился. Нажмите старт для повтора.'})
   $('flowModes').hidden=!city
   $('surfaces').hidden=city||!offRoad()||!load
   for(const b of document.querySelectorAll('.modes button'))b.setAttribute('aria-pressed',String(mode===b.dataset.mode))
   for(const b of document.querySelectorAll('#surfaces button'))b.setAttribute('aria-pressed',String(rough()===(b.dataset.road==='gravel')))
   $('headline').textContent=city?'Шашки':load?rough()?'Через тайгу':'К автовозу':'Вдоль залива'
   $('mission').textContent=city?(g.highway?'3,6 км  ·  Встречный поток вдоль залива':g.oncoming?'3,6 км  ·  Слева встречная полоса':'3,6 км  ·  Через центр и мост к автовозу'):load?rough()?'3,6 км  ·  Лесной тракт, ущелье и спуск к автовозу':first?'Ваша машина в Китае. За рулём вы. До погрузки 3,6 км.':'3,6 км  ·  Довезите машину до погрузки':race?'Вызов друга  ·  Побейте '+time(race.target):'3,6 км  ·  Заезд на время'
+  if(city){
+   const game=g,description=$('mission').textContent
+   if(!urban.warmed)$('mission').textContent='Готовим трассу…'
+   urban.warm(renderer,camera,probe).then(()=>{
+    if(g===game&&$('mission').textContent==='Готовим трассу…')$('mission').textContent=description
+   })
+   urban.prepare().catch(()=>{if(g===game)$('mission').textContent='Поток не загрузился. Нажмите старт для повтора.'})
+  }
  }
  const reduce=matchMedia('(prefers-reduced-motion: reduce)')
  canvas.ondblclick=()=>{if(state!=='home')return;altitude=0;magnification=1;yaw=lift=look=nod=0;zoom=lens=1;angle=garageAngle();dirty=true}
@@ -479,7 +486,11 @@ async function play(){
  }
  choose(initial,vehicle);vehicle=null
  if(bootWarning)switchNotice(bootWarning)
- for(const b of document.querySelectorAll('.modes button'))b.onclick=()=>{if(mode==='city'&&!urban.ready&&!pending.hidden){version++;cars.cancel();switchNotice('')}mode=b.dataset.mode;g=fresh();mission();probeReady=false;captureDue=true;dirty=true}
+ for(const b of document.querySelectorAll('.modes button'))b.onclick=()=>{
+  if(mode===b.dataset.mode)return
+  if(mode==='city'&&!targetCar&&!pending.hidden){version++;switchNotice('')}
+  mode=b.dataset.mode;g=fresh();mission();probeReady=false;captureDue=true;dirty=true
+ }
  for(const b of document.querySelectorAll('#surfaces button'))b.onclick=()=>{dirt=b.dataset.road==='gravel';g=fresh();mission();probeReady=false;captureDue=true;dirty=true}
  options.forEach(b=>b.onclick=()=>select(b.dataset.car))
  canvas.onpointerdown=e=>{
@@ -546,13 +557,13 @@ async function play(){
   if($('go').disabled)return
   switchNotice('')
   if(sound)audio.init()
-  if(mode==='city'&&!urban.ready){
+  if(mode==='city'&&(!urban.ready||!urban.warmed)){
    const request=++version
    switchNotice('Загружаем машины для потока',true)
-   urban.prepare(p=>{
+   Promise.all([urban.warm(renderer,camera,probe),urban.prepare(p=>{
     if(version!==request||mode!=='city')return
     pending.firstElementChild.textContent=p>95?'Готовим поток…':'Загружаем поток · '+p+'%'
-   }).then(()=>{
+   })]).then(()=>{
     if(request!==version)return
     switchNotice('')
     if(mode==='city'&&state==='home'&&!document.hidden){mission();start()}
@@ -738,7 +749,9 @@ async function play(){
   })
   el.replaceChildren(...glyphs)
  }
+ let firstFrame=true
  function frame(now){
+  if(state==='home'&&g.city&&!urban.warmed){requestAnimationFrame(frame);return}
   if(state==='home'&&!dirty&&(reduce.matches||now-lastHome<38)){requestAnimationFrame(frame);return}
   lastHome=now
   const dt=min(.27,(now-prev)*.001);prev=now
@@ -813,7 +826,7 @@ async function play(){
   const gear=g.reverse?'R':g.gear
   reverseView+=((g.reverse?1:0)-reverseView)*(1-Math.exp(-dt*5.6))
   truck.visible=loading()&&g.s>L-490
-  pose(car,g);update(g.s,clock,loading(),rough(),car,g);urban.update(g,state==='count'&&mobile)
+  pose(car,g);update(g.s,clock,loading(),rough(),car,g);urban.update(g,state==='count'||state==='run')
   if(!g.fall&&state!=='home'&&state!=='boarding')seatWheels(g,car)
   model.update(g.reverse?-g.v:g.v+g.spin*15,g.wheel,g.brake,dt,g.wheelLift,g.spin,g.rearLock,g.reverse)
   const ghost=model.ghost
@@ -971,11 +984,21 @@ async function play(){
   if(!shareFrame||odd&&cam!==2)coat.render(car,g,clock,state!=='home'&&state!=='boarding',state==='run'&&strain>=1)
   if(!shareFrame||!odd||cam===2)rain(renderer,camera,g,car,clock,state==='home',state==='run'&&strain>=1)
   renderer.render(scene,camera)
+  if(firstFrame){firstFrame=false;performance.mark('garage-first-frame')}
   if(state==='home')positionHandle()
   requestAnimationFrame(frame)
  }
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();interrupt();body.dataset.state='load';$('loadText').textContent='Графика приостановлена. Перезапустите игру.';$('reload').hidden=false})
  canvas.addEventListener('webglcontextrestored',()=>location.reload(),{once:true})
- set('home');frame(performance.now());performance.mark('garage-first-frame')
+ set('home');frame(performance.now())
+ // Wait for the garage to paint. No city textures or large traffic pack
+ // until the driver actually selects this mode.
+ const warmCity=()=>{
+  if(state!=='home'||document.hidden||mode==='city'||scrolling||targetCar||inspect||drag)return
+  urban.warm(renderer,camera,probe)
+  const net=navigator.connection
+  if(!net?.saveData&&!/2g/.test(net?.effectiveType))urban.preload().catch(()=>{})
+ }
+ setTimeout(()=>window.requestIdleCallback?requestIdleCallback(warmCity,{timeout:900}):warmCity(),350)
 }
 play().catch(err=>{console.error(err);body.dataset.state='load';$('loadText').textContent=/WebGL/i.test(err.message)?'Не удалось запустить 3D. Проверьте доступ к WebGL 2 и обновите страницу.':'Часть игры не загрузилась. Проверьте соединение.';$('reload').hidden=false})
