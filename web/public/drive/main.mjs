@@ -172,7 +172,7 @@ async function play(){
   for(const b of document.querySelectorAll('.modes button'))b.setAttribute('aria-pressed',String(mode===b.dataset.mode))
   for(const b of document.querySelectorAll('#surfaces button'))b.setAttribute('aria-pressed',String(rough()===(b.dataset.road==='gravel')))
   $('headline').textContent=city?'Шашки':load?rough()?'Через тайгу':'К автовозу':'Вдоль залива'
-  $('mission').textContent=city?(g.highway?'3,6 км  ·  Встречный поток вдоль залива':g.oncoming?'3,6 км  ·  Слева встречная полоса':'3,6 км  ·  Через центр и мост к автовозу'):load?rough()?'3,6 км  ·  Лесной тракт, ущелье и спуск к автовозу':first?'Ваша машина в Китае. За рулём вы. До погрузки 3,6 км.':'3,6 км  ·  Довезите машину до погрузки':race?'Вызов друга  ·  Побейте '+time(race.target):'3,6 км  ·  Заезд на время'
+  $('mission').textContent=city?(g.highway?'3,6 км · Встречный поток вдоль залива':g.oncoming?'3,6 км · Слева встречная полоса':'3,6 км · Сквозь поток к автовозу'):load?rough()?'3,6 км · Лесной тракт, ущелье и спуск к автовозу':first?'Ваша машина в Китае. За рулём вы. До погрузки 3,6 км.':'3,6 км · Довезите машину до погрузки':race?'Вызов друга · Побейте '+time(race.target):'3,6 км · Заезд на время'
   if(city){
    const game=g,description=$('mission').textContent
    if(!urban.warmed)$('mission').textContent='Готовим трассу…'
@@ -198,7 +198,10 @@ async function play(){
   })
   root.replaceChildren(...swatches)
   root.style.setProperty('--count',choices.length)
-  paint(choices.indexOf(paintByName(id,restore('drive-paint-'+id,''))))
+  // A shared garage preview can name a factory paint without overwriting a saved choice.
+  const preview=id===pref&&choices.find(([name])=>name===params.get('paint'))
+  paint(choices.indexOf(preview||paintByName(id,restore('drive-paint-'+id,''))))
+  if(preview)params.delete('paint')
  }
  const refreshOffer=setupRequest(()=>({id,color:paintName()}))
  let reverseView=0
@@ -262,7 +265,8 @@ async function play(){
   const garage=state==='home'&&probeReady
   scene.environment=garage?probe.texture:daylight
   scene.environmentRotation.y=garage?0:2.205
-  scene.environmentIntensity=garage?1.42:g.light==='night'?.26:g.light==='sunset'?.78:1.1
+  scene.environmentIntensity=garage?(g.light==='night'?2.25:1.42):g.light==='night'?.26:g.light==='sunset'?.78:1.1
+  renderer.toneMappingExposure=state==='home'&&g.light==='night'?1.36:1.02
  }
  const touches=new Map()
  let yaw=0,lift=0,look=0,nod=0,zoom=1,lens=1,altitude=0,magnification=1
@@ -378,6 +382,15 @@ async function play(){
  }
  const options=[...document.querySelectorAll('[data-car]')]
  const strip=options[0].parentElement
+ function neighbour(btn){
+  const edge=document.createElement('button')
+  edge.type='button';edge.className='neighbour';edge.tabIndex=-1
+  edge.textContent=btn.textContent;edge.setAttribute('aria-label',btn.getAttribute('aria-label'))
+  edge.onclick=()=>select(btn.dataset.car)
+  return edge
+ }
+ strip.prepend(...options.slice(-2).map(neighbour))
+ strip.append(...options.slice(0,2).map(neighbour))
  let targetCar='',settleTimer,scrolling=false,touching=false,highlight=''
  function centreChoice(){
   const btn=options.find(b=>b.dataset.car===(targetCar||id))
