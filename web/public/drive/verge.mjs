@@ -107,7 +107,7 @@ export function contact(g,at){
      depth+=min(sideGap,endGap)
     }
     if(best&&depth<best.depth)continue
-    best={kind:item.kind,depth,
+    best={kind:item.kind,depth,localX:max(-.95,min(.95,u)),localZ:max(-2.16,min(2.26,f)),
      lateral:cos(yaw)*right+sin(yaw)*forward,
      along:cos(yaw)*forward-sin(yaw)*right,
      side:Math.sign(u)||item.side}

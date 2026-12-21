@@ -66,18 +66,22 @@ export function collide(g,o,hit,impact){
  const vx=speed*sin(g.travel)+g.rebound+omega*pz-o.push-spin*(pz-z)
  const vz=speed*cos(g.travel)-omega*px-velocity+spin*(px-x)
  const closing=nx*vx+nz*vz
- const tangential=abs(vx*nz-vz*nx)
+ const slide=vx*nz-vz*nx,tangential=abs(slide)
  // Minimal separation. The civilian car yields if it runs into us.
  const portion=z<0&&nz<-.6?.12:.74
  g.l-=nx*depth*portion;o.l+=nx*depth*(1-portion)
  g.s=max(0,g.s-nz*depth*portion);o.s+=nz*depth*(1-portion)
  const mass=o.type===2?1.52:o.size[1]>1.7?1.12:1
  const delta=max(0,closing)*mass/(1+mass)*(o.inContact?1:1.22)
- const longitudinal=delta*(nx*sin(g.travel)+nz*cos(g.travel))
+ // Friction along the panels cannot exceed the available normal impulse.
+ // Share this impulse, including its moment about each vehicle's centre.
+ const friction=Math.sign(slide)*min(delta*.24,tangential*mass/(1+mass))
+ const jx=delta*nx+friction*nz,jz=delta*nz-friction*nx
+ const longitudinal=jx*sin(g.travel)+jz*cos(g.travel)
  const previous=g.v
  if(!g.reverse)g.v=max(0,g.v-longitudinal)
  else if(closing>.1){g.reverseBlocked=true;g.v=0}
- const next=(o.against?-1:1)*(velocity+delta*nz/mass)
+ const next=(o.against?-1:1)*(velocity+jz/mass)
  o.v=max(0,next);o.recoil=(o.against?-1:1)*min(0,next)
  if(o.inContact||o.cool>0)return
  o.inContact=true;o.done=true
@@ -88,22 +92,22 @@ export function collide(g,o,hit,impact){
  const power=min(1,delta/13.6)
  o.shock=.23+1.42*power
  o.hazards=.72+power*5.7
- o.spin=max(-2.65,min(2.65,(v*nx-u*nz)*delta*.235/mass))
+ o.spin=max(-2.65,min(2.65,(v*jx-u*jz)*.235/mass))
  o.tilt=(o.against?-1:1)*nz*power*.077
  const injury={x:u*cos(beta)-v*sin(beta),z:-v*cos(beta)-u*sin(beta),
   dx:(nx*cos(beta)-nz*sin(beta))*power,dz:-(nz*cos(beta)+nx*sin(beta))*power,power}
  if(!o.dent||o.dent.power<=power)o.dent=injury
  const scrape=closing<3.15&&tangential>closing*1.5
  const force=closing*(.56+.12*mass)+min(scrape?1.4:2,tangential*.057)
- const point={s:g.s+pz,l:g.l+px,rear:localZ<0,localX,localZ,lateral,front,zone,scrape}
+ const point={s:g.s+pz,l:g.l+px,rear:localZ<0,localX,localZ,lateral,front,zone,scrape,tangential,normal:max(0,closing)}
  const after=g.v
  g.v=previous
  impact(g,side,force,'car',point)
  if(g.stop)g.coast=nz>.36?min(g.coast,o.v*.48):g.coast*.64
  else{
   g.v=after
-  g.rebound-=nx*min(5.8,delta*.75)
-  g.spinVel-=Math.max(-2.3,min(2.3,(pz*nx-px*nz)*delta*.14))
+  g.rebound-=max(-5.8,min(5.8,jx*.75))
+  g.spinVel-=Math.max(-2.3,min(2.3,(pz*jx-px*jz)*.14))
  }
- o.push+=nx*min(8.8,delta/mass)
+ o.push+=max(-8.8,min(8.8,jx/mass))
 }

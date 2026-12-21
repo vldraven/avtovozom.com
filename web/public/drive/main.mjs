@@ -1,8 +1,8 @@
 import {urbanAt} from './verge.mjs?v=30'
 import {paints,paintByName} from './paints.mjs?v=30'
 import {flow} from './traffic.mjs?v=30'
-import {district} from './urban.mjs?v=39'
-import {frameBudget,pixelRatio} from './frame-budget.mjs?v=1'
+import {district} from './urban.mjs?v=41'
+import {frameBudget,pixelRatio,motionSampler} from './frame-budget.mjs?v=2'
 import {deviceFeedback} from './feedback.mjs?v=32'
 import {projectShadow} from './contact-shadow.mjs?v=30'
 import {pilot} from './pilot.mjs?v=34'
@@ -17,8 +17,8 @@ import {names,setupRequest} from './delivery.mjs?v=34'
 import {bindControls} from './controls.mjs?v=30'
 import * as T from 'three'
 import {rampFit,setLoading,selectRoad,at,L,init,simulate,shoulder,staged,rollingStart,coastFinish,clamp,time,readGhost,ghostPose,replayLink} from './drive.mjs?v=30'
-import {world} from './world.mjs?v=39'
-import {effects,engine} from './effects.mjs?v=35'
+import {world} from './world.mjs?v=41'
+import {effects,engine} from './effects.mjs?v=41'
 const $=id=>document.getElementById(id), body=document.body
 $('reload').onclick=()=>location.reload()
 const vec=p=>new T.Vector3(p.x,p.y,p.z)
@@ -214,6 +214,8 @@ async function play(){
   $('record').textContent=g.city?'Шашки  /  До автовоза':loading()?'До автовоза':race?'Друг  '+time(race.target):best?'Рекорд  '+time(best):'Заезд на время'
  }
  let frameNo=0,hudTime=0
+ const motion=motionSampler()
+ let impactTime=-1,impactX=0,impactZ=0
  const budget=frameBudget(mobile)
  function qualityLabel(){
   $('quality').setAttribute('aria-pressed',String(highQuality))
@@ -337,6 +339,7 @@ async function play(){
   $('victory').hidden=s!=='rollout'
   const enteringFromIntro=state==='boarding'&&s==='count'
   body.dataset.state=state=s;cd=0;acc=0
+  motion.reset()
   budget.reset(s==='home'||s==='count'||s==='end')
   resize()
   if(s!=='run')$('dockGuide').hidden=true
@@ -747,7 +750,7 @@ async function play(){
   if(state==='run')tip-=dt
   $('viewTip').hidden=state==='crash'||state==='count'||!dock.hidden||tip<=0||g.linger>0||g.donut>.05||g.align>.1||notice>0
   chartAge+=dt
-  if(!compact()||state!=='run'||budget.level===0||chartAge>=1/15){
+  if(!compact()||state!=='run'||chartAge>=(budget.level?1/15:1/24)){
    drawChart(g);chartAge=0
   }
  }
@@ -767,7 +770,7 @@ async function play(){
   if(state==='home'&&g.city&&!urban.warmed){requestAnimationFrame(frame);return}
   if(state==='home'&&!dirty&&(reduce.matches||now-lastHome<38)){requestAnimationFrame(frame);return}
   lastHome=now
-  const dt=min(.27,(now-prev)*.001);prev=now
+  const dt=clamp((now-prev)*.001,0,.27);prev=now
   if(state==='run'&&cd>(mobile?.32:1)&&!highQuality&&!document.hidden){
    const scale=budget.scale
    budget.tick(dt)
@@ -794,12 +797,15 @@ async function play(){
    const until=performance.now()
    while(acc>=1/120){
     acc-=1/120
+    if(acc<1/120)motion.save(g)
     simulate(g,sample(until-acc*1000),1/120,auto,steeringAssist)
    }
    feedback.step(g,clock,id==='su7'||id==='a06')
    for(const h of g.hits){
     if(h.kind!=='sign')model.dent(h.side,h.force,h)
     crash.hit(g,h);if(sound)audio.collision(h)
+    const kick=Math.min(.23,h.force*.011)*(h.scrape?.34:1)
+    impactTime=clock;impactX=(h.lateral??h.side)*kick;impactZ=(h.front??0)*kick
     $('notice').classList.toggle('hard',h.harsh)
     const contact=h.kind==='car'?({nose:'Спереди',tail:'Сзади',quarter:'Крыло',door:'В бок'})[h.zone]:({tree:'Дерево',rail:'Отбойник',curb:'Бордюр',rock:'Камень',sign:'На обочине'})[h.kind]
     const penalty=loading()||free||h.kind==='sign'?'':h.harsh?'  +1,5 с':'  +0,5 с'
@@ -836,6 +842,10 @@ async function play(){
    if(b>=1)showResult()
   }
   if(state==='dock'&&cd>(reduce.matches?1.4:4.75))showResult()
+  drawFrame(state==='run'?motion.sample(g,acc*120):g,dt,strain,now)
+  requestAnimationFrame(frame)
+ }
+ function drawFrame(g,dt,strain,now){
   const gear=g.reverse?'R':g.gear
   reverseView+=((g.reverse?1:0)-reverseView)*(1-Math.exp(-dt*5.6))
   truck.visible=loading()&&g.s>L-490
@@ -968,7 +978,16 @@ async function play(){
     target.lerp(car.position.clone().add(new T.Vector3(0,.84+high-(tall?.54:0)*b,0)),smooth(rollout/1.05))
     camera.fov+=( (tall?73:48)-camera.fov)*b
    }
-   if(!reduce.matches)camera.position.y+=(Math.random()-.5)*g.shake
+   if(!reduce.matches){
+    const age=clock-impactTime
+    if(age>=0&&age<.62){
+     const spring=sin(age*38)*Math.exp(-age*8)*(cam===0?1:.34)
+     const a=at(g.s).a+g.yaw
+     camera.position.x+=spring*(impactX*cos(a)+impactZ*sin(a))
+     camera.position.z+=spring*(impactX*sin(a)-impactZ*cos(a))
+    }
+    camera.position.y+=sin(clock*51)*g.shake*.29
+   }
    hudTime+=dt
    if(!mobile||hudTime>=1/32||state!=='run'){hud(hudTime,gear);hudTime=0}
   }
@@ -991,15 +1010,17 @@ async function play(){
   model.dials?.(g);camera.lookAt(target);camera.updateProjectionMatrix();crash.draw(g,dt,car,state)
   audio.draw(g,sound&&!document.hidden&&['run','count','crash','dock','rollout'].includes(state),g.throttle>.5,gear,state,cam===2)
   reflect()
-  model.live?.draw(g,renderer,scene,clock,cam===2||seat>.72,state==='run'&&strain>=1,loading())
   const shareFrame=mobile&&state==='run'&&!highQuality
   const odd=++frameNo%2
+  // Mirror, clearcoat and wet road read the same scene transforms.
+  if(shareFrame){scene.updateMatrixWorld();scene.matrixWorldAutoUpdate=false}
+  model.live?.draw(g,renderer,scene,clock,cam===2||seat>.72,state==='run'&&strain>=1,loading())
   if(!shareFrame||odd&&cam!==2)coat.render(car,g,clock,state!=='home'&&state!=='boarding',state==='run'&&strain>=1)
   if(!shareFrame||!odd||cam===2)rain(renderer,camera,g,car,clock,state==='home',state==='run'&&strain>=1)
   renderer.render(scene,camera)
+  scene.matrixWorldAutoUpdate=true
   if(firstFrame){firstFrame=false;performance.mark('garage-first-frame')}
   if(state==='home')positionHandle()
-  requestAnimationFrame(frame)
  }
  canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();interrupt();body.dataset.state='load';$('loadText').textContent='Графика приостановлена. Перезапустите игру.';$('reload').hidden=false})
  canvas.addEventListener('webglcontextrestored',()=>location.reload(),{once:true})

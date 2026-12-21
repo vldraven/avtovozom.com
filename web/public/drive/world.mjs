@@ -1,7 +1,7 @@
 import {gravelY,hump} from './suspension.mjs?v=30'
 import {afterRain} from './rain.mjs?v=30'
 import {crossing} from './span.mjs?v=32'
-import {bay,evergreen,sedge,headland} from './bay.mjs?v=37'
+import {bay,evergreen,sedge,headland} from './bay.mjs?v=41'
 import * as T from 'three'
 import {urbanAt,streets,edge,features,shoulder,signOffset} from './verge.mjs?v=30'
 import {at,L,clamp,currentRoad} from './drive.mjs?v=30'
@@ -160,7 +160,7 @@ export async function world(scene,fast,redraw,compact=false){
   ctx.beginPath();for(let [x,y] of [[36,0],[146,0],[245,128],[146,256],[36,256],[135,128]])ctx.lineTo(x,y);ctx.fill()
  })
  const arrow=surface(0xffffff,signMap)
- const trees=[0,1,2,3].map(i=>[evergreen(i,false),evergreen(i,true)])
+ const trees=[0,1,2,3].map(i=>[evergreen(i,false),evergreen(i,true),compact?evergreen(i,false,true):null])
  const grassBlade=sedge(),thatch=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide})
  const leaf=new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,alphaTest:.46,alphaToCoverage:true,toneMapped:false,visible:false})
  const canopyDepth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking,side:T.DoubleSide,alphaTest:.53})
@@ -531,7 +531,7 @@ export async function world(scene,fast,redraw,compact=false){
    for(const mesh of chunk.fine)mesh.visible=ahead<125&&ahead> -295
    for(const {mesh,canopy,lods} of chunk.forest){
     // Shrubs and distant pines don't need individual trunk rings.
-    mesh.geometry=lods[Number(canopy&&ahead<65&&ahead> -229)]
+    mesh.geometry=lods[compact&&(ahead>135||ahead< -335)?2:Number(canopy&&ahead<65&&ahead> -229)]
     mesh.castShadow=canopy&&leaf.visible&&ahead<47&&ahead> -218
    }
   }

@@ -19,14 +19,14 @@ function meshData(){
 // Map intact crowns, including all transparent outer twigs, onto curved
 // radial fans. Each fan bends away from the trunk. The old tiny rectangles
 // chopped branch tips off and stretched the bark across the needles.
-export function evergreen(type,close){
+export function evergreen(type,close,distant=false){
  const {point,tri,finish}=meshData(),uv=[],rng=random(71+type*247)
  const [left,right,mid]=[[2,562,248],[570,980,784],[995,1534,1288],[570,980,784]][type]
  const width=(right-left)/1024
  const tint=color([0xd1e4e6,0xe5eedc,0xdbe6ec,0xbddad2][type])
  // The cutout already carries fine needles. Preserve the central spine and
  // both silhouette edges at long range, only subdivide the near crowns.
- const N=close?5:3,steps=close?15:5,half=close?2:1
+ const N=close?5:3,steps=close?15:distant?2:5,half=close?2:1
  const lean=[.023,.005,-.051,-.025][type]
  const axis=h=>lean*h+.006*sin(7*h)
  const twist=h=>.07*sin(4*h)

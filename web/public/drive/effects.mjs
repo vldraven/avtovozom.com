@@ -1,5 +1,5 @@
 import {powertrain} from './motor.mjs?v=35'
-import {recordings,driftEnvelope} from './recordings.mjs?v=30'
+import {recordings,driftEnvelope,strike} from './recordings.mjs?v=41'
 import {tyreMarks,contactAt,touching,slipAt} from './rubber.mjs?v=30'
 import {impactGlass,ignition} from './impact.mjs?v=30'
 import * as T from 'three'
@@ -18,8 +18,9 @@ function sparks(scene){
  let cursor=0
  function burst(p,h){
   const power=clamp(h.force*.06,.18,1)
-  const spread=h.fire?count:Math.floor(22+97*power)
-  flash.position.copy(p);flash.position.y+=.23;flash.intensity=h.fire?270:14+power*42
+  const metal=h.kind!=='tree'&&h.kind!=='curb'
+  const spread=h.fire?count:!metal||h.force<1&&!h.scrape?0:Math.floor((h.scrape?9:1)+89*power**1.6)
+  flash.position.copy(p);flash.position.y+=.23;flash.intensity=h.fire?270:spread?power*49:0
   for(let i=0;i<spread;i++){
    const q=pool[cursor++%count],angle=p.a+(rnd()-.5)*(h.fire?6.28:2.12)
    const lateral=(rnd()-.4)*8*h.side
@@ -79,16 +80,18 @@ export function effects(scene){
   u.alpha=flame?.44:smoke?.68:.36
  }
  function hit(g,h){
-  if(h.kind!=='sign')glass.hit(g,h)
+  if(h.kind!=='sign'&&h.kind!=='curb'&&!h.scrape)glass.hit(g,h)
   const p=at(h.l==null?g.s+1:h.s,h.l??g.l+h.side,h.kind==='curb'?.16:.58)
   shower.burst(p,h)
-  for(const f of bits.slice(0,h.harsh?bits.length:6)){
+  const debris=h.scrape||h.kind==='curb'||h.force<3?0:Math.min(bits.length,Math.floor(h.force*1.67))
+  for(let i=0;i<debris;i++){
+   const f=bits[i]
    f.visible=true;f.position.copy(p);f.scale.set(.6,.75,Math.random()*3+.7)
    f.userData.v=new T.Vector3(-h.side*Math.random()*4,Math.random()*5,-Math.random()*Math.min(h.speed*.33,11))
    f.userData.v.applyAxisAngle(new T.Vector3(0,1,0),-p.a)
    f.userData.life=.25+Math.random()*.7;f.userData.floor=p.y-.5
   }
-  for(let i=0;i<(h.harsh?9:3);i++)cloud(p,false,h.harsh?1.55:.75)
+  for(let i=0;i<(h.harsh?8:h.force>2?2:0);i++)cloud(p,false,h.harsh?1.4:.65)
  }
  function ignite(p){
    light.position.copy(p);light.intensity=140
@@ -211,7 +214,7 @@ export function effects(scene){
 // All sources share one limiter. The audio context starts inside a user gesture.
 export function engine(){
  const squeal=driftEnvelope()
- let lastHit=-1
+ let lastHit=-1,lastForce=0
  let motorMix,clips,ac,master,output,active=false,noise,air,tyre,rub,stones,spray,boost,blast,lastGear=1,shift=-1,hitAt=0,lift=-1,prev=0,prevCar='',cue=0
  // Gate the whole mix, including one-shot impact and countdown sounds.
  function gate(on){
@@ -291,24 +294,9 @@ export function engine(){
   v.gain.setValueAtTime(.066,t);v.gain.exponentialRampToValueAtTime(.0001,t+(go?.48:.23));o.start();o.stop(t+.5)
  }
  function collision(h){
-  if(!ac||ac.currentTime-lastHit<.14)return
-  const t=ac.currentTime
-  lastHit=t
-  const power=clamp(h.force/19,.04,1)
-  const scrape=h.scrape||h.kind==='sign'
-  const pan=h.side*(h.zone==='nose'?.12:.51)
-  // Contact, then the panel buckling. Short scuffs omit the bass impact.
-  clips.play('crumple',scrape?.11+.26*power:.24+.72*power,
-   (scrape?1.26:1.08-.28*power)+.04*Math.random(),pan,scrape?.119:0,
-   scrape?.29:.38+.83*power)
-  if(scrape)return
-  const burst=ac.createBufferSource(),amp=ac.createGain(),lp=ac.createBiquadFilter()
-  burst.buffer=noise;lp.type='lowpass';lp.Q.value=.6
-  lp.frequency.setValueAtTime(435,t);lp.frequency.exponentialRampToValueAtTime(92,t+.11)
-  amp.gain.setValueAtTime(.01,t);amp.gain.linearRampToValueAtTime(.42+2.15*power,t+.007)
-  amp.gain.exponentialRampToValueAtTime(.001,t+.18+.21*power)
-  burst.connect(lp);lp.connect(amp);amp.connect(master)
-  burst.start(t,.6);burst.stop(t+.42)
+  if(!ac||ac.currentTime-lastHit<.095&&h.force<=lastForce*1.35)return
+  lastHit=ac.currentTime;lastForce=h.force
+  strike(ac,master,noise,clips,h)
  }
  function splash(){
   if(!ac)return

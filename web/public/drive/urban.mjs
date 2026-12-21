@@ -301,7 +301,7 @@ export function district(scene,redraw,asphalt,compact=()=>false){
    tmp.position.copy(p);tmp.rotation.set((road?Math.atan(p.grade):0)+pitch,-p.a+yaw,(road?p.bank:0)+roll,'YXZ')
    tmp.scale.set(w,h,d);tmp.updateMatrix()
    if(!parts.has(mat))parts.set(mat,{geom,items:[]})
-   parts.get(mat).items.push([tmp.matrix.clone(),new T.Color(tint)])
+   parts.get(mat).items.push([tmp.matrix.clone(),new T.Color(tint),s])
   }
   for(const side of [-1,1]){
    const pos=[],faces=[],uv=[],paverTone=[]
@@ -582,7 +582,7 @@ export function district(scene,redraw,asphalt,compact=()=>false){
        tmp.position.copy(a).lerp(b,.5)
        tmp.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),vector.clone().normalize())
        tmp.scale.set(.15,vector.length(),.15);tmp.updateMatrix()
-       parts.get(steel).items.push([tmp.matrix.clone(),new T.Color(0xc0ced6)])
+       parts.get(steel).items.push([tmp.matrix.clone(),new T.Color(0xc0ced6),s+q])
       }
      }
      piece(stone,s,x,20,9,1,12,orange)
@@ -592,6 +592,28 @@ export function district(scene,redraw,asphalt,compact=()=>false){
    }
   }
   for(const [mat,{geom,items}] of parts){
+   // Group small fittings by street frontage. A single balcony used to
+   // submit every railing in the entire 200 m block to every shadow pass.
+   if(geom===box&&(mat===steel||mat===stone)&&items.length>200){
+    const fittings=new Map(),structure=[]
+    for(const item of items){
+     const e=item[0].elements
+     const x=e[0]**2+e[1]**2+e[2]**2,y=e[4]**2+e[5]**2+e[6]**2,z=e[8]**2+e[9]**2+e[10]**2
+     if(Math.max(x,y,z)>=36||x*y+x*z+y*z>=.48){structure.push(item);continue}
+     const mid=Math.floor(item[2]/50)*50+25
+     if(!fittings.has(mid))fittings.set(mid,[])
+     fittings.get(mid).push(item)
+    }
+    for(const [mid,list] of fittings){
+     const detail=new T.InstancedMesh(geom,mat,list.length)
+     list.forEach(([matrix,tint],i)=>{detail.setMatrixAt(i,matrix);detail.setColorAt(i,tint)})
+     detail.userData.frontage=mid;detail.receiveShadow=true
+     group.add(detail)
+    }
+    if(!structure.length)continue
+    items.length=0
+    for(const item of structure)items.push(item)
+   }
    const mesh=new T.InstancedMesh(geom,mat,items.length)
    if(mat===street.leaf||mat===street.bark){
     mesh.userData.full=geom
@@ -823,6 +845,11 @@ export function district(scene,redraw,asphalt,compact=()=>false){
    const far=mobile&&(k-g.s>85||k-g.s< -285)
    const near=k-g.s<135
    if(group.visible)for(const obj of group.children){
+    if(obj.userData.frontage!==undefined){
+     obj.visible=urbanAt(g,k)&&(!mobile||Math.abs(obj.userData.frontage-g.s)<112)
+     obj.castShadow=!mobile&&Math.abs(obj.userData.frontage-g.s)<55
+     continue
+    }
     if((obj.userData.closeOnly&&!near)||(obj.material===poolLight&&!dark&&!warm)){obj.visible=false;continue}
     if(obj.userData.large!==undefined)obj.count=far?obj.userData.large:obj.instanceMatrix.count
     if(obj.userData.far)obj.geometry=far?obj.userData.far:obj.userData.full
