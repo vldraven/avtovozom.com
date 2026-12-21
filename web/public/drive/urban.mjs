@@ -837,7 +837,17 @@ export function district(scene,redraw,asphalt,compact=()=>false){
    }
    sections.clear();layout=currentRoad
   }
-  for(let k=Math.max(-200,Math.floor((g.s-105)/200)*200);k<g.s+465&&k<L+200;k+=200)if(!sections.has(k))build(k)
+  // On a cold garage switch, build the driver's block first. Yield between
+  // the remaining blocks so swipes and the start button stay responsive.
+  const garage=g.t===0&&!showTraffic
+  const current=Math.floor(g.s/200)*200
+  let built=false
+  if(garage&&!sections.has(current)){build(current);built=true}
+  for(let k=Math.max(-200,Math.floor((g.s-105)/200)*200);k<g.s+465&&k<L+200;k+=200){
+   if(sections.has(k))continue
+   if(garage&&built){redraw();break}
+   build(k);built=true
+  }
   const dark=g.light==='night',warm=g.light==='sunset'
   const mobile=compact()
   for(const [k,group] of sections){

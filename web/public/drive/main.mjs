@@ -1,7 +1,7 @@
 import {urbanAt} from './verge.mjs?v=30'
 import {paints,paintByName} from './paints.mjs?v=30'
 import {flow} from './traffic.mjs?v=30'
-import {district} from './urban.mjs?v=41'
+import {district} from './urban.mjs?v=42'
 import {frameBudget,pixelRatio,motionSampler} from './frame-budget.mjs?v=2'
 import {deviceFeedback} from './feedback.mjs?v=32'
 import {projectShadow} from './contact-shadow.mjs?v=30'
@@ -334,7 +334,9 @@ async function play(){
   $('door').style.setProperty('--label-x',clamp(x,73,innerWidth-73)-x+'px')
  }
  const feedback=deviceFeedback()
+ let pausedIntro=null
  function set(s){dirty=true;
+  pausedIntro=s==='pause'&&(state==='count'||state==='boarding')?{state,cd}:null
   if(inspect)exitDoor()
   $('victory').hidden=s!=='rollout'
   const enteringFromIntro=state==='boarding'&&s==='count'
@@ -474,8 +476,18 @@ async function play(){
   $('go').disabled=loading;dirty=true
   if(text&&!loading)messageTimer=setTimeout(()=>switchNotice(''),5500)
  }
- pending.lastElementChild.onclick=()=>{version++;cars.cancel();switchNotice('')}
+ function cancelSelection(){
+  clearTimeout(settleTimer);touching=scrolling=false
+  version++;cars.cancel();switchNotice('')
+ }
+ pending.lastElementChild.onclick=cancelSelection
+ // The quote and its outgoing message must refer to the visible car.
+ // A slow model or traffic request must never take over an open dialog.
+ for(const trigger of [$('offer'),$('info')])trigger.addEventListener('click',()=>{
+  if(state==='home'&&(targetCar||scrolling||touching||$('go').disabled))cancelSelection()
+ },true)
  async function select(next){
+  if(state!=='home'||$('quote').open||$('help').open)return
   clearTimeout(settleTimer);scrolling=false
   if(next===targetCar){centreChoice();return}
   const request=++version
@@ -603,7 +615,19 @@ async function play(){
   feedback.start(g,clock)
   $('record').textContent='Без таймера';$('notice').textContent='';notice=0;set('run')
  }
- function pause(){if(state==='run')set('pause');else if(state==='pause'){if(sound)audio.init();set('run')}}
+ function pause(){
+  if(['run','count','boarding'].includes(state)){set('pause');return}
+  if(state!=='pause'||document.hidden)return
+  if(sound)audio.init()
+  prev=performance.now()
+  if(!pausedIntro){set('run');return}
+  // Resume the same camera, weather, car and countdown, without calling fresh().
+  cd=pausedIntro.cd
+  body.dataset.state=state=pausedIntro.state
+  pausedIntro=null
+  if(state==='count')$('count').textContent=String(3-Math.floor(cd))
+  dirty=true;resize()
+ }
  $('go').onclick=start;$('pause').onclick=$('resume').onclick=pause
  $('info').onclick=()=>{
   $('replayIntro').hidden=state!=='home'
@@ -640,7 +664,11 @@ async function play(){
   }
   if(e.repeat)return
   if(state==='home'&&k==='gas'&&!$('go').disabled){start();input(e.code,k,true)}
-  if(state==='boarding'&&(e.code==='Escape'||k==='gas'))seated()
+  if(state==='boarding'&&(e.code==='Escape'||k==='gas')){
+   seated()
+   if(k==='gas')input(e.code,k,true)
+   return
+  }
   if(e.code==='Escape'){if(inspect)$('outside').click();else pause()}
   if(e.code==='KeyR'&&['pause','run','end'].includes(state))start()
   if(e.code==='KeyC'&&['count','run'].includes(state))$('cam').click()
@@ -650,13 +678,23 @@ async function play(){
  function interrupt(){
   audio.silence()
   clearKeys();touches.clear();drag=null;orbitBack=true
-  if(state==='run')pause()
-  if(state==='count'||state==='boarding')set('home')
+  if(state==='home'){
+   if(!targetCar&&$('go').disabled)cancelSelection()
+   else if(touching||scrolling){
+    touching=scrolling=false;clearTimeout(settleTimer);centreChoice();dirty=true
+   }
+  }
+  if(state==='run'||state==='count'||state==='boarding')pause()
  }
  window.addEventListener('blur',interrupt)
  window.addEventListener('pagehide',interrupt)
- window.addEventListener('orientationchange',clearKeys)
- document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupt()})
+ window.addEventListener('orientationchange',()=>{
+  clearKeys();touches.clear();drag=null;orbitBack=true
+ })
+ document.addEventListener('visibilitychange',()=>{
+  if(document.hidden)interrupt()
+  else{prev=performance.now();dirty=true}
+ })
 
  function showResult(){
   const won=g.stop==='finish',total=g.t+g.penalty,score=won&&!loading()&&!free&&(!best||total<best)
@@ -767,6 +805,7 @@ async function play(){
  }
  let firstFrame=true
  function frame(now){
+  if(document.hidden){requestAnimationFrame(frame);return}
   if(state==='home'&&g.city&&!urban.warmed){requestAnimationFrame(frame);return}
   if(state==='home'&&!dirty&&(reduce.matches||now-lastHome<38)){requestAnimationFrame(frame);return}
   lastHome=now

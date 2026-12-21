@@ -1,0 +1,10 @@
+{
+  "applinks": {
+    "details": [
+      {
+        "appIDs": ["RQ8WGC785X.com.avtovozom.app"],
+        "components": [{ "/": "/reset-password" }]
+      }
+    ]
+  }
+}
